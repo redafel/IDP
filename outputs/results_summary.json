@@ -1,0 +1,91 @@
+{
+  "tariff": "industrial",
+  "runtime_seconds": 0.0076,
+  "ai_cap_offpeak_kw": 121.48,
+  "ai_cap_peak_hours_kw": 121.48,
+  "ai_min_feasible_cap_kw": 120.6,
+  "solar_curtailed_kwh": 15.71,
+  "electrical": {
+    "supply_voltage_v": 400.0,
+    "power_factor": 0.893,
+    "power_factor_source": "derived from the UCI dataset (mean lagging PF at peak production hours)",
+    "phases": 3
+  },
+  "battery": {
+    "capacity_kwh": 500.0,
+    "c_rate": 0.5,
+    "max_power_kw": 250.0,
+    "charge_efficiency": 0.96,
+    "discharge_efficiency": 0.96,
+    "round_trip_efficiency": 0.9216,
+    "round_trip_efficiency_pct": 92.16,
+    "soc_min_pct": 5.0,
+    "soc_max_pct": 95.0,
+    "initial_soc_pct": 50.0
+  },
+  "pv": {
+    "capacity_kwp": 150.0
+  },
+  "breaker_margin": {
+    "ai_peak_kw": 121.48,
+    "ai_required_amps": 196.4,
+    "band_limit_amps": 199,
+    "margin_amps": 2.6,
+    "margin_pct": 1.33
+  },
+  "comparison_ai_vs_baseline_S2_vs_S0": {
+    "bill_reduction_pct": 40.15,
+    "peak_reduction_pct": 56.92,
+    "bill_saving_sar_day": 310.52
+  },
+  "comparison_ai_vs_rule_based_S2_vs_S1": {
+    "bill_reduction_pct": 4.93,
+    "peak_reduction_pct": 40.42,
+    "bill_saving_sar_day": 23.99,
+    "bill_saving_sar_year": 8756.0,
+    "peak_reduction_kw": 82.43
+  },
+  "scenarios": {
+    "baseline": {
+      "energy_cost": 743.4244000000001,
+      "demand_charge": 30.0,
+      "total_bill": 773.4244000000001,
+      "peak_grid_kw": 282.0,
+      "grid_import_kwh": 3232.28,
+      "breaker_amps": 455.802844097073,
+      "breaker_bracket": 1000000000,
+      "fixed_sar_month": 900.0
+    },
+    "rule_based": {
+      "energy_cost": 456.8904,
+      "demand_charge": 30.0,
+      "total_bill": 486.8904,
+      "peak_grid_kw": 203.91,
+      "grid_import_kwh": 1986.4799999999998,
+      "breaker_amps": 329.58424801359627,
+      "breaker_bracket": 1000000000,
+      "fixed_sar_month": 900.0
+    },
+    "ai_digital_twin": {
+      "energy_cost": 446.23449999999997,
+      "demand_charge": 16.666666666666668,
+      "total_bill": 462.90116666666665,
+      "peak_grid_kw": 121.48,
+      "grid_import_kwh": 1940.1499999999999,
+      "breaker_amps": 196.35081383302278,
+      "breaker_bracket": 199,
+      "fixed_sar_month": 500.0
+    }
+  },
+  "bill_saving_vs_rule_sar_day": 23.99,
+  "peak_reduction_vs_rule_kw": 82.43,
+  "verification": {
+    "R_energy_balance_closes": true,
+    "R_soc_floor_>=5pct": true,
+    "R_soc_ceiling_<=95pct": true,
+    "R_load_100pct_served": true,
+    "R_runtime_under_10s": true,
+    "R_ai_beats_rule_on_bill": true,
+    "R_ai_beats_rule_on_peak": true
+  }
+}
