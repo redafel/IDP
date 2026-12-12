@@ -1,5 +1,5 @@
 # Manager dashboard (F4). Tested with Python 3.13.18, streamlit 1.68.0, plotly 7.2.0.
 # Streamlit 1.68 needs Python >= 3.11; older Python needs an older streamlit (the app uses
 # only st.query_params, st.radio/slider with key=, st.cache_data - all available from 1.36).
-streamlit>=1.36
-plotly>=5.20
+streamlit>=1.68
+plotly>=7.20

@@ -43,6 +43,8 @@ DASH_FONT = "Noto Sans Arabic, Segoe UI, Helvetica, Arial, sans-serif"
 
 C_GREEN, C_BLUE, C_GREY = "#1f9d62", "#2f6fd6", "#8a94a6"
 C_AMBER, C_RED, C_NAVY = "#d99a00", "#d64545", "#0b2545"
+# darker variants for anything that carries small text (WCAG AA needs >= 4.5:1 with white)
+C_GREEN_TXT, C_AMBER_TXT, C_RED_TXT = "#16784a", "#9a5a00", "#c0392b"
 
 # ----------------------------------------------------------------------------- text
 T = {
@@ -393,7 +395,7 @@ fig.add_trace(go.Scatter(x=hours, y=col["Grid_Import_kW"], name=t["grid_ai"], mo
                          line=dict(color=C_GREEN, width=3.5), hovertemplate="%{y:.0f} kW"), 1, 1)
 fig.add_hline(y=limit_kw, line=dict(color=C_RED, width=2, dash="dot"), row=1, col=1,
               annotation_text=t["limit_line"].format(limit=limit_a, kw=f"{limit_kw:.0f}"),
-              annotation_position="top left", annotation_font=dict(color=C_RED, size=11))
+              annotation_position="top left", annotation_font=dict(color=C_RED_TXT, size=11))
 fig.add_trace(go.Scatter(x=hours, y=col["SOC_pct"], name=t["chart_batt"], mode="lines+markers",
                          line=dict(color=C_BLUE, width=2.5), marker=dict(size=5),
                          fill="tozeroy", fillcolor="rgba(47,111,214,.12)",
@@ -401,8 +403,8 @@ fig.add_trace(go.Scatter(x=hours, y=col["SOC_pct"], name=t["chart_batt"], mode="
 for y, txt in ((soc_hi, t["batt_ceiling"]), (soc_lo, t["batt_floor"])):
     fig.add_hline(y=y, line=dict(color=C_RED, width=1, dash="dash"), row=2, col=1,
                   annotation_text=txt, annotation_position="top left",
-                  annotation_font=dict(size=10, color=C_RED))
-plan_color = {"charge": C_GREEN, "use": C_BLUE, "wait": "#c3cad6"}
+                  annotation_font=dict(size=10, color=C_RED_TXT))
+plan_color = {"charge": C_GREEN_TXT, "use": C_BLUE, "wait": "#c3cad6"}
 plan_text = {"charge": f'▲ {t["p_charge"]}', "use": f'▼ {t["p_use"]}', "wait": ""}
 fig.add_trace(go.Bar(x=hours, y=[1] * 24, showlegend=False,
                      marker=dict(color=[plan_color[s] for s in state], line=dict(color="#fff", width=1)),
@@ -451,7 +453,7 @@ for host, field, title_, unit, dec in ((b1, "total_bill", t["col_bill"], "", 2),
     if field == "peak_grid_kw":
         f2.add_hline(y=limit_kw, line=dict(color=C_RED, dash="dot"),
                      annotation_text=t["limit_line"].format(limit=limit_a, kw=f"{limit_kw:.0f}"),
-                     annotation_font=dict(color=C_RED, size=10), annotation_position="top left")
+                     annotation_font=dict(color=C_RED_TXT, size=10), annotation_position="top left")
     f2.update_layout(title=dict(text=title_, font=dict(size=14)), height=300,
                      margin=dict(l=10, r=10, t=40, b=10), plot_bgcolor="#fff",
                      font=dict(family=DASH_FONT, size=11), yaxis=dict(gridcolor="#eef1f6", rangemode="tozero"))
@@ -476,7 +478,7 @@ checks = [
      ver.get("R_ai_beats_rule_on_peak", ai["peak_grid_kw"] < rule["peak_grid_kw"]), t["c_beat"]),
 ]
 for ok, text in checks:
-    bg, word = (C_GREEN, t["pass"]) if ok else (C_AMBER, t["fail"])
+    bg, word = (C_GREEN_TXT, t["pass"]) if ok else (C_AMBER_TXT, t["fail"])
     st.markdown(f'<div class="chk"><span class="badge" style="background:{bg}">✓ {word}</span><span>{text}</span></div>'
                 if ok else
                 f'<div class="chk"><span class="badge" style="background:{bg}">! {word}</span><span>{text}</span></div>',
