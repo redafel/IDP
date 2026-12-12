@@ -45,6 +45,7 @@ C_GREEN, C_BLUE, C_GREY = "#1f9d62", "#2f6fd6", "#8a94a6"
 C_AMBER, C_RED, C_NAVY = "#d99a00", "#d64545", "#0b2545"
 # darker variants for anything that carries small text (WCAG AA needs >= 4.5:1 with white)
 C_GREEN_TXT, C_AMBER_TXT, C_RED_TXT = "#16784a", "#9a5a00", "#c0392b"
+C_TXT = "#14213d"                 # body text colour (dark navy on white = 14:1 contrast)
 
 # ----------------------------------------------------------------------------- text
 T = {
@@ -274,6 +275,16 @@ html, body, [class*="css"], .stMarkdown, .stRadio, .stSlider {{ font-family: {DA
 [data-testid="stAppViewContainer"] {{ direction: {'rtl' if rtl else 'ltr'}; }}
 [data-testid="stAppViewContainer"] .block-container {{ text-align: {'right' if rtl else 'left'}; padding-top: 3.2rem; max-width: 1280px; }}
 .js-plotly-plot, .plotly {{ direction: ltr; text-align: left; }}
+html, body {{ color-scheme: light only; }}
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"], [data-testid="stHeader"] {{ background: #ffffff !important; }}
+[data-testid="stAppViewContainer"] :is(h1,h2,h3,h4,label,li,p,span,div):not(.ttl *):not(.badge):not(.tbl th):not(.tbl th *) {{ color: #14213d; }}
+[data-testid="stAppViewContainer"] .stRadio label p, [data-testid="stAppViewContainer"] .stSlider label p,
+[data-testid="stAppViewContainer"] [data-testid="stWidgetLabel"] p {{ color: #14213d !important; }}
+.ttl, .ttl h1, .ttl p {{ color: #ffffff !important; }}
+.tbl th {{ color: #ffffff !important; }}
+.badge {{ color: #ffffff !important; }}
+.banner {{ color: #14213d !important; }}
+.banner b.h {{ color: #146c43 !important; }}
 #MainMenu, footer, [data-testid="stAppDeployButton"], .stAppDeployButton {{ visibility: hidden; display: none; }}
 .kpi {{ min-height: 9.2rem; }}
 .ttl {{ background: linear-gradient(135deg,#0b2545,#1a4d8f); color:#fff; padding:14px 18px; border-radius:12px; margin:6px 0 12px; }}
@@ -416,17 +427,19 @@ fig.add_trace(go.Bar(x=hours, y=[1] * 24, showlegend=False,
 fig.add_vline(x=hour_sel, line=dict(color="#111", width=1.5, dash="solid"))
 fig.add_annotation(x=hour_sel, y=1.0, yref="paper", text=f"◀ {t['now']} {labels[hour_sel]}",
                    showarrow=False, xanchor="left", font=dict(size=11, color="#111"))
-fig.update_layout(height=620, margin=dict(l=10, r=10, t=30, b=10), hovermode="x unified",
-                  font=dict(family=DASH_FONT, size=12), plot_bgcolor="#fff",
-                  legend=dict(orientation="h", y=-0.08, x=0, font=dict(size=11)),
+fig.update_layout(height=660, margin=dict(l=70, r=15, t=30, b=95), hovermode="x unified",
+                  font=dict(family=DASH_FONT, size=12, color=C_TXT), plot_bgcolor="#fff", paper_bgcolor="#fff",
+                  legend=dict(orientation="h", y=-0.16, x=0, yanchor="top", font=dict(size=11, color=C_TXT)),
                   bargap=0.0)
 fig.update_xaxes(tickmode="array", tickvals=hours[::2], ticktext=labels[::2], range=[-0.5, 23.5],
                  showgrid=True, gridcolor="#eef1f6")
-fig.update_xaxes(title_text=t["hour_axis"], row=3, col=1)
+fig.update_xaxes(title_text=t["hour_axis"], title_standoff=6, row=3, col=1)
+fig.update_xaxes(automargin=True)
+fig.update_yaxes(automargin=True)
 fig.update_yaxes(title_text=t["chart_power"], row=1, col=1, gridcolor="#eef1f6", rangemode="tozero")
 fig.update_yaxes(title_text="%", row=2, col=1, range=[0, 105], gridcolor="#eef1f6")
 fig.update_yaxes(visible=False, row=3, col=1, range=[0, 1])
-st.plotly_chart(fig, use_container_width=True, config={"displaylogo": False, "responsive": True})
+st.plotly_chart(fig, use_container_width=True, theme=None, config={"displaylogo": False, "responsive": True})
 
 # ---- comparison table + bars ------------------------------------------------------
 st.subheader(t["cmp_h"])
@@ -454,10 +467,12 @@ for host, field, title_, unit, dec in ((b1, "total_bill", t["col_bill"], "", 2),
         f2.add_hline(y=limit_kw, line=dict(color=C_RED, dash="dot"),
                      annotation_text=t["limit_line"].format(limit=limit_a, kw=f"{limit_kw:.0f}"),
                      annotation_font=dict(color=C_RED_TXT, size=10), annotation_position="top left")
-    f2.update_layout(title=dict(text=title_, font=dict(size=14)), height=300,
-                     margin=dict(l=10, r=10, t=40, b=10), plot_bgcolor="#fff",
-                     font=dict(family=DASH_FONT, size=11), yaxis=dict(gridcolor="#eef1f6", rangemode="tozero"))
-    host.plotly_chart(f2, use_container_width=True, config={"displaylogo": False})
+    f2.update_layout(title=dict(text=title_, font=dict(size=14, color=C_TXT)), height=320,
+                     margin=dict(l=55, r=15, t=45, b=55), plot_bgcolor="#fff", paper_bgcolor="#fff",
+                     font=dict(family=DASH_FONT, size=11, color=C_TXT), yaxis=dict(gridcolor="#eef1f6", rangemode="tozero"))
+    f2.update_xaxes(automargin=True)
+    f2.update_yaxes(automargin=True)
+    host.plotly_chart(f2, use_container_width=True, theme=None, config={"displaylogo": False})
 
 # ---- system checks ---------------------------------------------------------------
 st.subheader(t["checks_h"])
