@@ -1,9 +1,0 @@
-Where I changed the spec 
-
-PF sandbox penalty: the spec says +400 SAR/month when current passes 199 A. The SEC band table in 02_simulate_ems.py gives 700 for 200–299 A, so the penalty is +200 SAR/month. The app computes it from the table.
-CO₂: the energy saved is 1,292.1 kWh, not 1,292.2. The 0.60 kg/kWh factor is my assumption, and the card says so.
-Integrity audit: the repo has no reference hashes, so I created SHA256SUMS.txt from the four frozen files. Yacine should confirm it.
-±5% voltage limit: I couldn't verify the "IEC 60038 ±5%" attribution, so the app says "±5% design limit (tightened from initial ±20%)" without naming a standard. Confirm with Mohanad.
-Frozen run time: "11 Dec 2026, 22:19" is not in the JSON, so it is a labelled constant in the code.
-Breaker gauge: I called it a "breaker margin gauge" and don't claim any standard for it.
-PV scaling: the backend's 01_build_dataset.py still scales PV to its own peak, so 150 kWp always gives 150 kW. Yacine should look at this.

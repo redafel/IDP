@@ -11,3 +11,5 @@
 #
 # Deliberately NOT used: pandas, numpy, scipy, matplotlib, scikit-learn.
 # The optimiser is hand-written, not a library solver.
+streamlit==1.68.0
+plotly==7.2.0
