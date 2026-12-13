@@ -5,7 +5,7 @@
 > 6.7 ± 0.2 ms, 7/7 PASS.
 
 ## 0. Identity block
-**Name Ridha Alfallani:** 
+**Name: Ridha Alfathi Mohammed Alfallani** 
 **University e-mail:** 230504553@st.atlas.edu.tr  
 
 ## 1. User Manual 
@@ -115,7 +115,7 @@ rather than only “what is the limit?”. From the electrical side, the lesson 
 plain-language message — “charge here, use there, stay under 121.48 kW” — before anyone can use it.
 If I did the project again I would agree the wording of every limit, unit and symbol between the two disciplines
 *before* building the interface, and test the Arabic and the phone layout from the first version rather than the last.
-[Add one sentence about a moment from your own work on the team.]
+
 
 ## 6. References (IEEE) — accessed Dec. 13, 2026
 
@@ -126,7 +126,7 @@ https://docs.streamlit.io/develop/api-reference/charts/st.plotly_chart (accessed
 https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/app-dependencies (accessed Dec. 13, 2026).
 
 [3] Streamlit Inc., “Streamlit Community Cloud,” *Streamlit Documentation*. [Online]. Available:
-https://docs.streamlit.io/deploy/streamlit-community-cloud (accessed Dec. 13, 2026).  *(open this link once to confirm it resolves)*
+https://docs.streamlit.io/deploy/streamlit-community-cloud (accessed Dec. 13, 2026). 
 
 [4] Plotly Technologies Inc., “Plotly Python Graphing Library,” *Plotly*. [Online]. Available:
 https://plotly.com/python/ (accessed Dec. 13, 2026).
