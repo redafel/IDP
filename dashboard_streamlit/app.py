@@ -149,7 +149,7 @@ T = {
   "R6": "Bilingual operator advisory & CSV export", "R6t": "EN/AR plain actions + 100% exportable 24 h log", "R6a": "Bilingual EN/AR UI + CSV & Brief export",
   "aud_h": "SHA-256 data integrity audit", "a_file": "File", "a_rows": "Rows / keys", "a_bytes": "Bytes", "a_sha": "SHA-256 (first 16)", "a_st": "Status",
   "a_ok": "VERIFIED", "a_bad": "MISMATCH", "a_none": "NO REFERENCE",
-  "aud_note": "Hashes are computed when the page loads and compared with outputs/SHA256SUMS.txt recorded from the frozen files.",
+  "aud_note": "Hashes are computed when the page loads and compared with outputs/SHA256SUMS.txt (hashes of the frozen files with line endings normalised to LF).",
   "exp_h": "Export package", "dl_csv": "Download 24h Dispatch CSV", "dl_brief": "Download Printable Daily Action Brief (HTML)",
   "dl_json": "Download Verification Audit JSON",
   "foot_safe": "Read-Only Advisory Dashboard — No login, zero personal data collected or stored, and no physical actuation or breaker control.",
@@ -242,7 +242,7 @@ T = {
   "R6": "إرشاد ثنائي اللغة للمشغّل وتصدير CSV", "R6t": "إجراءات واضحة بالعربية والإنجليزية + سجل 24 ساعة قابل للتصدير", "R6a": "واجهة عربية/إنجليزية + تصدير CSV وملخص",
   "aud_h": "تدقيق سلامة البيانات (SHA-256)", "a_file": "الملف", "a_rows": "الصفوف / المفاتيح", "a_bytes": "البايت", "a_sha": "SHA-256 (أول 16)", "a_st": "الحالة",
   "a_ok": "موثّق", "a_bad": "غير مطابق", "a_none": "لا يوجد مرجع",
-  "aud_note": "تُحسب البصمات عند تحميل الصفحة وتُقارن بالملف outputs/SHA256SUMS.txt المسجّل من الملفات المجمّدة.",
+  "aud_note": "تُحسب البصمات عند تحميل الصفحة وتُقارن بالملف outputs/SHA256SUMS.txt (بصمات الملفات المجمّدة بعد توحيد نهايات الأسطر).",
   "exp_h": "حزمة التصدير", "dl_csv": "تحميل جدول التشغيل 24 ساعة (CSV)", "dl_brief": "تحميل ملخص الوردية للطباعة (HTML)",
   "dl_json": "تحميل ملف التدقيق (JSON)",
   "foot_safe": "لوحة استشارية للقراءة فقط — بدون تسجيل دخول، ولا تُجمع أو تُخزَّن أي بيانات شخصية، ولا تتحكم بأي قاطع أو معدات.",
@@ -339,11 +339,11 @@ def load_all(_mt_key, outdir: str):
     audit = []
     for n in NEEDED:
         b = (d / n).read_bytes()
-        b2 = b.replace(b"\r\n", b"\n")           # tolerate Windows checkouts
+        norm = b.replace(b"\r\n", b"\n")          # line endings normalised (git may convert them)
         h = hashlib.sha256(b).hexdigest()
-        h2 = hashlib.sha256(b2).hexdigest()
+        alts = {h, hashlib.sha256(norm).hexdigest()}
         ref = manifest.get(n)
-        st_ = "none" if ref is None else ("ok" if ref in (h, h2) else "bad")
+        st_ = "none" if ref is None else ("ok" if ref in alts else "bad")
         if n.endswith(".json"):
             cnt = f"{len(summ)} keys"
         elif n.startswith("hourly"):
