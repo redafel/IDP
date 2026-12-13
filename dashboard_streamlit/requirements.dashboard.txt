@@ -1,4 +1,0 @@
-# Manager dashboard (F4) - exact tested versions.
-# Python 3.12.10. Streamlit 1.68.0 needs Python >= 3.11.
-streamlit==1.68.0
-plotly==7.2.0
