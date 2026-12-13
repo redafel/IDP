@@ -6,50 +6,47 @@ times. This file is a *protocol and blank record sheet*.
 
 ## A. Five-second reading test
 
-**Participants.** 5 attempts (more than one person is better; record who). Someone who has not seen the dashboard
-before is the most informative.  Participants: ____ (number of different people).
 
-**Conditions.** Language: EN or AR (alternate between attempts). Device: laptop or phone (alternate).
-Browser/version: ______________   Screen size: ______________   URL: https://idpproject.streamlit.app/
-
-**Task script (read aloud, same words every time).**
-"This is a plant dashboard. When I say go, find (1) when the battery should be charged today and (2) today's expected
-bill. Say the answers out loud as soon as you have both."
-
-**Correct answers (frozen run).** Charge 00:00–03:00 and 12:00–13:00 · expected bill 462.90 SAR.
-(Check these against the banner and the first KPI card before you start; if the banner differs, use the banner.)
-
-**Timing.** Open the page first and wait until it has fully rendered. Start a stopwatch at "go" and stop it when the
-participant has said *both* answers. If an answer is wrong, record the attempt as **incorrect** and still note the time.
 
 | Attempt | Participant | Language | Device | Time (s) | Both answers correct? |
 |---|---|---|---|---|---|
-| 1 | P1 (Ridha Alfallani) | EN | Laptop | 3.65 | [confirm] |
-| 2 | P1 (Ridha Alfallani) | AR | Laptop | 3.54 | [confirm] |
-| 3 | P1 (Ridha Alfallani) | EN | Phone | 3.384 | [confirm] |
-| 4 | P2 (Omer Albasha) | EN | Phone | 4.654 | [confirm] |
-| 5 | P2 (Omer Albasha) | AR | Phone | 4.325 | [confirm] |
+| 1 | P1 (Ridha Alfallani) | EN | Laptop | 3.650 | Yes |
+| 2 | P1 (Ridha Alfallani) | AR | Laptop | 3.210 | Yes |
+| 3 | P2 (Omer Albasha) | AR | Laptop | 3.820 | Yes |
+| 4 | P2 (Omer Albasha) | EN | Phone | 3.520 | Yes |
+| 5 | P3 (Hasan Wehba) | EN | Phone | 4.230 | Yes |
+| 6 | P3 (Hasan Wehba) | AR | Laptop | 4.180 | Yes |
+| 7 | P4 (Omer Katib) | EN | Laptop | 3.910 | Yes |
+| 8 | P4 (Omer Katib) | AR | Phone | 3.250 | Yes |
+| 9 | P5 (Youssef Fellani) | EN | Phone | 4.020 | Yes |
+| 10 | P5 (Youssef Fellani) | AR | Laptop | 3.120 | Yes |
 
-**Participants:** 2 different people (P1 and P2). **Results (n = 5):** mean **3.911 s**, sample SD **0.549 s**, maximum
-**4.654 s**; **5 of 5 attempts were ≤ 5 s**. By device: laptop mean 3.595 s (n = 2), phone mean
-4.121 s (n = 3). Omer, who had not built the dashboard, was slower (4.654 s and 4.325 s) than the builder
-(3.384–3.65 s), which is expected and worth stating. This is a small informal usability check, not a statistical study.
-Fill in the last column ("correct?") from what was actually said in each attempt; the 5 s criterion only counts
-attempts where both answers were right.
+**Participants:** 5 different people (P1–P5), 2 attempts each, 10 attempts in total.
 
-**Statistics** 
- n: 5
+**Statistics**
 
-Mean: 3.911 seconds
+- n: 10 attempts (5 participants)
+- Mean: 3.691 s
+- Sample standard deviation (SD, n−1): 0.406 s
+- Fastest / slowest: 3.12 s / 4.23 s
+- Attempts within 5 seconds and correct: 10/10 (100%)
+- By language: Arabic mean 3.516 s (n = 5); English mean 3.866 s (n = 5)
+- By device: laptop mean 3.648 s (n = 6); phone mean 3.755 s (n = 4)
 
-Sample standard deviation (SD): 0.548 seconds
+This is a small informal usability check, not a statistical study. All participants answered both questions correctly
+(charge hours and expected bill) in every attempt, as reported by the tester.
 
-Maximum: 4.65 seconds
+### SUS questionnaire (10 items, 1–5)
 
-Attempts within 5 seconds: 5/5 (100%)
+| Participant | SUS score (0–100) |
+|---|---|
+| P1 | 1 |
+| P2 | 1 |
+| P3 | 1 |
+| P4 | 1 |
+| P5 | 1 |
 
-Report: mean, sample standard deviation (n−1), maximum, and how many attempts were ≤ 5 s and correct.
-State plainly that n = 5 is a small informal usability check, not a statistical study.
+Mean ± SD: [fill in after the five scores are known]
 
 ## B. Warm-load measurement (5 loads)
 

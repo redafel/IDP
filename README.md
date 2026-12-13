@@ -7,7 +7,7 @@ Read-only decision-support dashboard for a Riyadh industrial plant (150 kWp PV, 
 - **Live dashboard:** https://idpproject.streamlit.app/  (add `?lang=ar` for Arabic)
 - **Backend / frozen outputs:** https://github.com/Yacine-mostafa/IDP — **Backend Frozen Commit: `e24eb26`** (frozen run 11 Dec 2026, 22:19)
 - **Run locally:** `pip install -r requirements.txt` then `streamlit run dashboard_streamlit/app.py`
-- **Run the tests:** `pip install -r requirements-dev.txt` then `pytest -v` (6 tests; CI runs them on every push)
+- **Run the tests:** `pip install -r requirements-dev.txt` then `pytest -v` (8 tests; CI runs them on every push)
 
 ## Structure
 | Path | Role |

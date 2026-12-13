@@ -48,7 +48,7 @@ except DataError as e:
              "تأكد من وجود مجلد outputs/ بجانب التطبيق ثم أعد التحميل.")
     st.stop()
 
-S, R_, B, SC = D["summ"], D["rows"], D["bench"], D["sc"]
+S, R_, B = D["summ"], D["rows"], D["bench"]
 sc0, sc1, sc2 = (S["scenarios"][k] for k in SCN)
 bm, bat, ele = S["breaker_margin"], S["battery"], S["electrical"]
 c02, c12 = S["comparison_ai_vs_baseline_S2_vs_S0"], S["comparison_ai_vs_rule_based_S2_vs_S1"]
@@ -190,7 +190,6 @@ dv1, vp1, vmin1 = volt_report(sc1["peak_grid_kw"], PF)
 save_pct = c02["bill_reduction_pct"]
 yr_sav = c02["bill_saving_sar_day"] * 365
 sum_load, sum_pv, sum_g = sum(LOAD), sum(PV), sum(GAI)
-WEEK = f"{vp2:.2f}"
 
 
 def card(title, tip, value, sub, extra=""):

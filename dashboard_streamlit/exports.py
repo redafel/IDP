@@ -31,9 +31,10 @@ def _plan(t, ch_s, us_s):
 def brief_html(t, lang, rtl, k, rows, CH, DS, ch_s, us_s):
     ps, us = _plan(t, ch_s, us_s)
     tail = t["ban_tail"].format(kw=n2(k["peak_kw"]), a=f"{k['cur_a']:.1f}", m=f"{k['mar_a']:.1f}", mp=f"{k['mar_p']:.2f}%", lim=k["lim"])
-    body = "".join(f'<tr><td>{r["h"]:02d}:00</td><td>{r["Load_kW"]:.1f}</td><td>{r["Solar_PV_kW"]:.1f}</td>'
-                   f'<td>{r["Grid_Import_kW"]:.1f}</td><td>{r["SOC_pct"]:.1f}</td><td>{action_text(t, CH[i], DS[i])}</td></tr>'
+    body = "".join(f'<tr><td>{r["h"]:02d}:00</td><td>{r["Load_kW"]:.2f}</td><td>{r["Solar_PV_kW"]:.2f}</td>'
+                   f'<td>{r["Grid_Import_kW"]:.2f}</td><td>{r["SOC_pct"]:.1f}</td><td>{action_text(t, CH[i], DS[i])}</td></tr>'
                    for i, r in enumerate(rows))
+    ths = "".join("<th>" + c + "</th>" for c in t["pdf_cols"])
     return (f'<!doctype html><html lang="{lang}" dir="{"rtl" if rtl else "ltr"}"><head><meta charset="utf-8"><title>{t["brief_t"]}</title>'
             f'<style>body{{font-family:{FONT};margin:24px;color:#0f172a}}.b{{background:#ecfdf5;border:2px solid #10b981;border-radius:10px;padding:12px}}'
             f'td,th{{border:1px solid #94a3b8;padding:4px 8px}}table{{border-collapse:collapse}}@media print{{body{{margin:8mm}}}}</style></head><body>'
@@ -41,7 +42,7 @@ def brief_html(t, lang, rtl, k, rows, CH, DS, ch_s, us_s):
             f'<div class="b"><b>{t["ban_h"]}</b><br>{ps}; {us} {tail}</div>'
             f'<p>{t["k_bill"]}: <b>{n2(k["bill"])}</b> · {t["k_sav"]}: <b>{k["save_pct"]:.2f}%</b> · {t["k_peak"]}: <b>{n2(k["peak_kw"])}</b> kW · '
             f'{t["k_volt"]}: <b>{MINUS}{k["vp2"]:.2f}%</b> · {k["npass"]}/{k["nchk"]} PASSED</p>'
-            f'<table><tr><th>Hour</th><th>kW load</th><th>PV</th><th>Grid</th><th>SOC %</th><th>Action</th></tr>{body}</table>'
+            f'<table><tr>{ths}</tr>{body}</table>'
             f'<p style="font-size:12px">{t["foot_safe"]}</p></body></html>')
 
 
@@ -50,8 +51,14 @@ def audit_json(k, ver, audit):
                        "files": [{x: a[x] for x in ("file", "bytes", "sha", "st")} for a in audit]}, ensure_ascii=False, indent=2)
 
 
+def _wrap(text, n):
+    import textwrap
+    return textwrap.wrap(text, n) or [""]
+
+
 def brief_pdf(t, rtl, k, rows, CH, DS, ch_s, us_s):
-    """One-page A4 PDF. Returns bytes, or None when fpdf2 / fonts are unavailable (the HTML brief stays as fallback)."""
+    """One-page A4 PDF. Every Arabic string is shaped on its own short line (never a multi-line paragraph) and every number /
+    time range / unit sits in its own pure-LTR cell, so no bidi mixing can occur. Returns bytes, or None if fpdf2/fonts are missing."""
     try:
         from fpdf import FPDF
         if rtl:
@@ -70,55 +77,78 @@ def brief_pdf(t, rtl, k, rows, CH, DS, ch_s, us_s):
     pdf.add_font("DV", "B", str(bold))
     L, W = 12, 186
     al = "R" if rtl else "L"
+    pdf.set_text_color(11, 37, 69)
+    pdf.set_font("DV", "B", 15)
+    pdf.set_x(L)
+    pdf.cell(W, 8, sh(t["pdf_h"]) + ("" if rtl else " — Team 17"), align=al, new_x="LMARGIN", new_y="NEXT")
+    pdf.set_text_color(15, 23, 42)
 
-    def line(txt, size=10, style="", h=5.5, fill=None):
+    def para(txt, size=9, n=95, style=""):
         pdf.set_font("DV", style, size)
+        for ln in _wrap(txt, n):
+            pdf.set_x(L)
+            pdf.cell(W, 4.6, sh(ln), align=al, new_x="LMARGIN", new_y="NEXT")
+
+    def row(label, value, fill=None, bold_=False):
+        """label (translated, pure text) on the reading side, value (pure LTR) on the other."""
+        lw = 100
+        vw = W - lw
         if fill:
             pdf.set_fill_color(*fill)
         pdf.set_x(L)
-        pdf.multi_cell(W, h, sh(txt), align=al, fill=bool(fill), new_x="LMARGIN", new_y="NEXT")
+        cells = [(vw, value, "L" if rtl else "L", True), (lw, sh(label), "R", False)] if rtl else [(lw, label, "L", False), (vw, value, "L", True)]
+        for w, txt, a_, isv in cells:
+            pdf.set_font("DV", "B" if (bold_ or isv) else "", 9.5)
+            pdf.cell(w, 5.6, txt, border="B", align=a_, fill=bool(fill))
+        pdf.ln(5.6)
 
-    pdf.set_text_color(11, 37, 69)
-    line("Team 17 — " + t["pdf_h"] if not rtl else t["pdf_h"] + " — الفريق 17", 15, "B", 8)
-    pdf.set_text_color(15, 23, 42)
-    line(f'{t["facility"]}', 8.5)
-    line(f'{k["now"]} AST   |   {t["sb_run"]}: {k["frozen_run"]}   |   {t["commit"]}: {k["commit"]}', 8.5)
+    para(t["facility"], 8.5, 70)
+    row(t["sb_time"], f'{k["now"]} AST')
+    row(t["sb_run"], k["frozen_run"])
+    row(t["commit"], k["commit"])
     pdf.ln(1.5)
-    ps, us = _plan(t, ch_s, us_s)
-    tail = t["ban_tail"].format(kw=n2(k["peak_kw"]), a=f"{k['cur_a']:.1f}", m=f"{k['mar_a']:.1f}", mp=f"{k['mar_p']:.2f}%", lim=k["lim"])
-    line(t["ban_h"], 9, "B", 5, fill=(236, 253, 245))
-    line(f"{ps}; {us} {tail}", 10.5, "", 5.8, fill=(236, 253, 245))
+    f = lambda segs: ", ".join(f"{a:02d}:00–{b % 24:02d}:00" for a, b in segs) or ("—" if True else "")
+    pdf.set_font("DV", "B", 9)
+    pdf.set_x(L)
+    pdf.set_fill_color(236, 253, 245)
+    pdf.cell(W, 5.5, sh(t["ban_h"]), align=al, fill=True, new_x="LMARGIN", new_y="NEXT")
+    row(t["pdf_charge_l"], f(ch_s), (236, 253, 245))
+    row(t["pdf_use_l"], f(us_s), (236, 253, 245))
+    row(t["pdf_lim"], f'{k["peak_kw"]:.2f} kW', (236, 253, 245))
+    row(t["pdf_amps"], f'{k["cur_a"]:.1f} A / {k["lim"]} A', (236, 253, 245))
+    row(t["pdf_margin"], f'{k["mar_a"]:.1f} A ({k["mar_p"]:.2f}%)', (236, 253, 245))
     pdf.ln(2)
-    kp = [(t["k_bill"], f'{n2(k["bill"])} SAR'), (t["k_sav"], f'{k["save_pct"]:.2f}%  ({n2(k["day_sav"])} SAR/day)'),
-          (t["k_peak"], f'{n2(k["peak_kw"])} kW · {k["cur_a"]:.1f} A / {k["lim"]} A ({k["mar_a"]:.1f} A, {k["mar_p"]:.2f}%)'),
-          (t["k_volt"], f'{MINUS}{k["vp2"]:.2f}%  (V_min {k["vmin2"]:.2f} V)'),
-          (t["k_batt"], f'5%–95%  ·  RTE {k["rte"]:.2f}%'), (t["k_speed"], f'{k["bm"]:.1f} ± {k["bsd"]:.1f} ms'),
-          (t["chk_h"], f'{k["npass"]}/{k["nchk"]} PASSED')]
-    for a, b in kp:
-        line(f"{a}:  {b}", 9.5, "", 5)
-    pdf.ln(2)
-    cw = [24, 28, 28, 28, 28, 50]
-    heads = ["Hour", "Load kW", "PV kW", "Grid kW", "SOC %", "Action"]
+    row(t["k_bill"], f'{k["bill"]:.2f} SAR')
+    row(t["k_sav"], f'{k["save_pct"]:.2f}% ({k["day_sav"]:.2f} SAR/day)')
+    row(t["k_volt"], f'{MINUS}{k["vp2"]:.2f}% ({k["vmin2"]:.2f} V)')
+    row(t["pdf_soc"], "5.0%–95.0%")
+    row(t["pdf_rte"], f'{k["rte"]:.2f}%')
+    row(t["k_speed"], f'{k["bm"]:.1f} ± {k["bsd"]:.1f} ms')
+    row(t["pdf_chk"], f'{k["npass"]}/{k["nchk"]} PASSED')
+    pdf.ln(2.5)
+    cw = [24, 30, 30, 30, 28, 44]
+    heads = t["pdf_cols"]
+    if rtl:
+        cw, heads = cw[::-1], heads[::-1]
     pdf.set_font("DV", "B", 8)
     pdf.set_fill_color(11, 37, 69)
     pdf.set_text_color(255, 255, 255)
     pdf.set_x(L)
     for w, h_ in zip(cw, heads):
-        pdf.cell(w, 5, h_, border=1, fill=True, align="C")
-    pdf.ln(5)
+        pdf.cell(w, 5.4, sh(h_), border=1, fill=True, align="C")
+    pdf.ln(5.4)
     pdf.set_text_color(15, 23, 42)
     pdf.set_font("DV", "", 8)
     for i, r in enumerate(rows):
         pdf.set_x(L)
-        if CH[i] or DS[i]:
-            pdf.set_fill_color(236, 253, 245) if CH[i] else pdf.set_fill_color(235, 243, 255)
-        else:
-            pdf.set_fill_color(255, 255, 255)
-        vals = [f'{r["h"]:02d}:00', f'{r["Load_kW"]:.1f}', f'{r["Solar_PV_kW"]:.1f}', f'{r["Grid_Import_kW"]:.1f}', f'{r["SOC_pct"]:.1f}',
-                sh(action_text(t, CH[i], DS[i]))]
+        pdf.set_fill_color(*((236, 253, 245) if CH[i] else ((235, 243, 255) if DS[i] else (255, 255, 255))))
+        vals = [f'{r["h"]:02d}:00', f'{r["Load_kW"]:.2f}', f'{r["Solar_PV_kW"]:.2f}', f'{r["Grid_Import_kW"]:.2f}',
+                f'{r["SOC_pct"]:.1f}', sh(action_text(t, CH[i], DS[i]))]
+        if rtl:
+            vals = vals[::-1]
         for w, v in zip(cw, vals):
             pdf.cell(w, 4.6, v, border=1, fill=True, align="C")
         pdf.ln(4.6)
     pdf.ln(2)
-    line(t["foot_safe"], 8, "", 4)
+    para(t["foot_safe"], 8, 85)
     return bytes(pdf.output())
