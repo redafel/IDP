@@ -1,128 +1,113 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 700" width="1180" height="700" font-family="Helvetica,Arial,sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 700" width="1400" height="700" font-family="Helvetica,Arial,sans-serif">
 <defs>
-  <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-    <path d="M0,0 L10,5 L0,10 z" fill="#44506b"/>
-  </marker>
+  <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#44506b"/></marker>
   <style>
-    .se   { fill:#e8f0fb; stroke:#1a4d8f; stroke-width:2; }
-    .ee   { fill:#e6f6ea; stroke:#1d7a45; stroke-width:2; }
-    .src  { fill:#fdf3e3; stroke:#b5821f; stroke-width:2; }
-    .ttl  { font-size:13.5px; font-weight:700; fill:#13233d; }
-    .sub  { font-size:11px;   fill:#4a5a74; }
-    .io   { font-size:10px;   fill:#6b7a90; font-style:italic; }
-    .own  { font-size:9.5px;  font-weight:700; }
-    .flow { stroke:#44506b; stroke-width:2; fill:none; marker-end:url(#ar); }
-    .lbl  { font-size:10px; fill:#44506b; }
-    .hd   { font-size:19px; font-weight:700; fill:#13233d; }
-    .cap  { font-size:11.5px; fill:#5a6b85; }
-  </style>
-</defs>
-
-<text x="24" y="32" class="hd">Digital Twin Smart Microgrid EMS — System Block Diagram</text>
-<text x="24" y="52" class="cap">Data flow from raw sources to the operator dashboard. Colour = owning discipline.</text>
-
-<!-- legend -->
-<rect x="820" y="22" width="14" height="14" class="src"/><text x="840" y="34" class="sub">Data source</text>
-<rect x="820" y="42" width="14" height="14" class="se"/><text x="840" y="54" class="sub">Software Eng. (SE)</text>
-<rect x="990" y="42" width="14" height="14" class="ee"/><text x="1010" y="54" class="sub">Electrical Eng. (EE)</text>
-
-<!-- ===== column 1: sources ===== -->
-<rect x="24" y="92"  width="226" height="76" rx="8" class="src"/>
-<text x="38" y="113" class="ttl">B1 · PVGIS-SARAH3</text>
-<text x="38" y="130" class="sub">24.550°N / 46.900°E, 2022–23</text>
-<text x="38" y="145" class="sub">Irradiance + ambient temp</text>
-<text x="38" y="160" class="io">out: 17,520 hourly rows</text>
-
-<rect x="24" y="186" width="226" height="76" rx="8" class="src"/>
-<text x="38" y="207" class="ttl">B2 · UCI Steel Plant</text>
-<text x="38" y="224" class="sub">Real metered load, 15-min</text>
-<text x="38" y="239" class="sub">Weekday production profile</text>
-<text x="38" y="254" class="io">out: 35,040 records</text>
-
-<rect x="24" y="280" width="226" height="76" rx="8" class="src"/>
-<text x="38" y="301" class="ttl">B3 · SEC Tariff</text>
-<text x="38" y="318" class="sub">Energy 0.23 SAR/kWh</text>
-<text x="38" y="333" class="sub">Fixed charge by breaker band</text>
-<text x="38" y="348" class="io">out: rate constants</text>
-
-<!-- ===== column 2: merge ===== -->
-<rect x="312" y="152" width="236" height="134" rx="8" class="se"/>
-<text x="326" y="175" class="ttl">B4 · Data Merge + PV Model</text>
-<text x="326" y="193" class="sub">01_build_dataset.py</text>
-<text x="326" y="211" class="sub">• UTC → Riyadh (+3 h)</text>
-<text x="326" y="226" class="sub">• NOCT cell-temp derating</text>
-<text x="326" y="241" class="sub">• interval-END correction</text>
-<text x="326" y="256" class="sub">• hourly aggregation</text>
-<text x="326" y="274" class="io">out: microgrid_24h_dataset.csv</text>
-<text x="528" y="170" class="own" fill="#1a4d8f" text-anchor="end">SE</text>
-
-<!-- ===== column 3: optimiser + battery ===== -->
-<rect x="610" y="92" width="236" height="96" rx="8" class="ee"/>
-<text x="624" y="114" class="ttl">B5 · Battery Physics Model</text>
-<text x="624" y="132" class="sub">SOC update, η 96 % round-trip</text>
-<text x="624" y="147" class="sub">5 %–95 % safety envelope</text>
-<text x="624" y="162" class="sub">0.5 C inverter limit (250 kW)</text>
-<text x="624" y="180" class="io">in: dispatch → out: SOC trajectory</text>
-<text x="826" y="110" class="own" fill="#1d7a45" text-anchor="end">EE</text>
-
-<rect x="610" y="206" width="236" height="124" rx="8" class="se"/>
-<text x="624" y="229" class="ttl">B6 · AI Optimisation Engine</text>
-<text x="624" y="247" class="sub">02_simulate_ems.py</text>
-<text x="624" y="265" class="sub">A· binary search min cap</text>
-<text x="624" y="280" class="sub">B· 2-D economic cap search</text>
-<text x="624" y="295" class="sub">C· look-ahead dispatch</text>
-<text x="624" y="318" class="io">out: 24 × kW schedule, cap 121.5 kW</text>
-<text x="826" y="224" class="own" fill="#1a4d8f" text-anchor="end">SE</text>
-
-<rect x="610" y="348" width="236" height="104" rx="8" class="se"/>
-<text x="624" y="371" class="ttl">B7 · Billing + Verification</text>
-<text x="624" y="389" class="sub">Energy tiers + breaker bands</text>
-<text x="624" y="404" class="sub">7 automated constraint checks</text>
-<text x="624" y="419" class="sub">Runtime 7.2 ± 0.2 ms (n=30)</text>
-<text x="624" y="440" class="io">out: comparison.csv · summary.json</text>
-<text x="826" y="366" class="own" fill="#1a4d8f" text-anchor="end">SE</text>
-
-<!-- ===== column 4: consumers ===== -->
-<rect x="908" y="206" width="248" height="104" rx="8" class="ee"/>
-<text x="922" y="229" class="ttl">B8 · Electrical Validation</text>
-<text x="922" y="247" class="sub">Power-flow &amp; voltage stability</text>
-<text x="922" y="262" class="sub">Bus voltage within ±20 %</text>
-<text x="922" y="277" class="sub">SOC floor never breached</text>
-<text x="922" y="298" class="io">in: hourly_dispatch_ai.csv</text>
-<text x="1136" y="224" class="own" fill="#1d7a45" text-anchor="end">EE</text>
-
-<rect x="908" y="348" width="248" height="104" rx="8" class="se"/>
-<text x="922" y="371" class="ttl">B9 · Web Dashboard</text>
-<text x="922" y="389" class="sub">Advisory UI (read-only)</text>
-<text x="922" y="404" class="sub">KPI cards · 24-h chart · table</text>
-<text x="922" y="419" class="sub">Plain-language recommendation</text>
-<text x="922" y="440" class="io">in: dispatch.csv + summary.json</text>
-<text x="1136" y="366" class="own" fill="#1a4d8f" text-anchor="end">SE</text>
-
-<!-- ===== flows ===== -->
-<path class="flow" d="M250,130 L282,130 L282,205 L310,205"/>
-<path class="flow" d="M250,224 L310,224"/>
-<path class="flow" d="M250,318 L282,318 L282,243 L310,243"/>
-
-<path class="flow" d="M548,200 L580,200 L580,140 L608,140"/>
-<path class="flow" d="M548,238 L580,238 L580,250 L608,250"/>
-<text x="556" y="192" class="lbl">24 × kW, 24 × PV factor, tariff</text>
-
-<path class="flow" d="M728,188 L728,204"/>
-<path class="flow" d="M742,204 L742,188" stroke-dasharray="4 3"/>
-<text x="752" y="200" class="lbl">SOC ⇄ dispatch</text>
-
-<path class="flow" d="M728,330 L728,346"/>
-<path class="flow" d="M846,268 L906,268"/>
-<path class="flow" d="M846,400 L906,400"/>
-<path class="flow" d="M846,392 L876,392 L876,290 L906,290"/>
-
-<!-- footer note -->
-<rect x="24" y="500" width="1132" height="76" rx="8" fill="#f6f9fc" stroke="#dde3ec"/>
-<text x="40" y="524" class="ttl">Interface contract (B7 → B8, B9)</text>
-<text x="40" y="544" class="sub">hourly_dispatch_ai.csv — 24 rows: Hour · Load_kW · Solar_PV_kW · Battery_kW_pos_discharge (+ discharge / − charge) · SOC_pct · Grid_Import_kW · Tariff_SAR_kWh</text>
-<text x="40" y="562" class="sub">results_summary.json — per-scenario bill, peak kW, breaker A, fixed band, plus 7 verification flags.  Storage: local files, UTF-8, RFC 4180 / RFC 8259. No cloud, no database.</text>
-
-<text x="24" y="612" class="cap">Result: Grid-only 773.42 SAR/day @ 282.0 kW  →  Rule-Based 486.89 SAR/day @ 203.9 kW  →  AI 462.90 SAR/day @ 121.5 kW (196 A, 500 SAR/month band).</text>
-<text x="24" y="632" class="cap">AI vs Rule-Based: −4.9 % bill, −40.4 % peak ≈ 8,756 SAR/year.   AI vs Grid-only: −40.1 % bill, −56.9 % peak.   All 7 constraint checks PASS.</text>
+    .se{fill:#e8f0fb;stroke:#1a4d8f;stroke-width:2}.ee{fill:#e6f6ea;stroke:#1d7a45;stroke-width:2}
+    .src{fill:#fdf3e3;stroke:#b5821f;stroke-width:2}.fz{fill:#eef2f7;stroke:#44506b;stroke-width:2}
+    .au{fill:#fff4e5;stroke:#b45309;stroke-width:2.5}.dash{fill:#ecfdf5;stroke:#0f766e;stroke-width:2}
+    .lane{fill:#f8fafc;stroke:#94a3b8;stroke-width:1.5;stroke-dasharray:6 4}
+    .ttl{font-size:13.5px;font-weight:700;fill:#13233d}.sub{font-size:11px;fill:#33425b}
+    .io{font-size:10.5px;fill:#5a6b85;font-style:italic}.lane-t{font-size:13px;font-weight:700;fill:#334155}
+    .flow{stroke:#44506b;stroke-width:2;fill:none;marker-end:url(#ar)}
+    .flow2{stroke:#b45309;stroke-width:2;fill:none;marker-end:url(#ar);stroke-dasharray:5 3}
+    .lbl{font-size:10.5px;fill:#33425b}.hd{font-size:20px;font-weight:700;fill:#13233d}.cap{font-size:12px;fill:#46566f}
+  </style></defs>
+<rect width="1400" height="700" fill="#ffffff"/>
+<text x="24" y="32" class="hd">Digital Twin Smart Microgrid EMS — System Architecture</text>
+<text x="24" y="52" class="cap">Raw sources → Backend (Yacine) → frozen outputs/ → SHA-256 audit → read-only Streamlit dashboard (Team 17).</text>
+<rect x="900" y="22" width="14" height="14" class="src"/><text x="920" y="34" class="sub">Data source</text>
+<rect x="1030" y="22" width="14" height="14" class="se"/><text x="1050" y="34" class="sub">Software</text>
+<rect x="1130" y="22" width="14" height="14" class="fz"/><text x="1150" y="34" class="sub">Frozen output</text>
+<rect x="1250" y="22" width="14" height="14" class="au"/><text x="1270" y="34" class="sub">Integrity audit</text>
+<rect x="24" y="112" width="220" height="84" rx="8" class="src"/>
+<text x="36" y="134" class="ttl">PVGIS-SARAH3</text>
+<text x="36" y="152" class="sub">Riyadh 24.550°N / 46.900°E</text>
+<text x="36" y="167" class="sub">Irradiance + ambient temp, 2022–23</text>
+<text x="36" y="186" class="io">data/raw/pvgis_riyadh_SA3_*</text>
+<rect x="24" y="216" width="220" height="84" rx="8" class="src"/>
+<text x="36" y="238" class="ttl">UCI Steel Industry load</text>
+<text x="36" y="256" class="sub">Real metered load, 15-min</text>
+<text x="36" y="271" class="sub">Weekday production profile</text>
+<text x="36" y="290" class="io">data/raw/Steel_industry_data.csv</text>
+<rect x="24" y="320" width="220" height="84" rx="8" class="src"/>
+<text x="36" y="342" class="ttl">SEC industrial tariff</text>
+<text x="36" y="360" class="sub">0.23 SAR/kWh energy</text>
+<text x="36" y="375" class="sub">Fixed charge by breaker band</text>
+<text x="36" y="394" class="io">constants in 02_simulate_ems.py</text>
+<rect x="272" y="84" width="300" height="540" rx="12" class="lane"/>
+<text x="286" y="106" class="lane-t">Backend (Yacine) — Python 3 stdlib only</text>
+<rect x="288" y="120" width="268" height="112" rx="8" class="se"/>
+<text x="300" y="142" class="ttl">01_build_dataset.py</text>
+<text x="300" y="160" class="sub">• UTC → Riyadh (+3 h), interval-END fix</text>
+<text x="300" y="175" class="sub">• NOCT cell-temperature PV derating</text>
+<text x="300" y="190" class="sub">• hourly aggregation → 24 h profile</text>
+<text x="300" y="209" class="io">out: data/microgrid_24h_dataset.csv</text>
+<rect x="288" y="254" width="268" height="150" rx="8" class="se"/>
+<text x="300" y="276" class="ttl">02_simulate_ems.py</text>
+<text x="300" y="294" class="sub">• Battery model: 96 % RTE, SOC 5–95 %</text>
+<text x="300" y="309" class="sub">• AI optimiser: cap search + look-ahead</text>
+<text x="300" y="324" class="sub">• Billing S0 / S1 / S2 + breaker bands</text>
+<text x="300" y="339" class="sub">• 7 automated constraint checks</text>
+<text x="300" y="354" class="sub">out: hourly_dispatch_ai.csv · results_summary.json</text>
+<text x="300" y="369" class="sub">      scenario_comparison.csv</text>
+<rect x="288" y="426" width="268" height="112" rx="8" class="se"/>
+<text x="300" y="448" class="ttl">03_benchmark.py</text>
+<text x="300" y="466" class="sub">• 30 timed runs of the optimiser</text>
+<text x="300" y="481" class="sub">• mean 6.7 ms, SD 0.2 ms (limit 10 s)</text>
+<text x="300" y="500" class="io">out: benchmark_30_trials.csv</text>
+<text x="286" y="570" class="io">Frozen at commit e24eb26.</text>
+<text x="286" y="586" class="io">The dashboard never edits outputs/.</text>
+<rect x="614" y="120" width="262" height="262" rx="8" class="fz"/>
+<text x="626" y="142" class="ttl">outputs/ (frozen, read-only)</text>
+<text x="632" y="170" class="sub">• hourly_dispatch_ai.csv</text>
+<text x="632" y="190" class="sub">• results_summary.json</text>
+<text x="632" y="210" class="sub">• scenario_comparison.csv</text>
+<text x="632" y="230" class="sub">• benchmark_30_trials.csv</text>
+<line x1="626" y1="256" x2="864" y2="256" stroke="#94a3b8"/>
+<text x="626" y="276" class="ttl">SHA256SUMS.txt</text>
+<text x="626" y="294" class="sub">SHA-256 of the 4 files above</text>
+<text x="626" y="309" class="sub">(line endings normalised to LF)</text>
+<text x="626" y="340" class="io">single data folder: no commercial / alternate run</text>
+<text x="626" y="356" class="io">is part of the documented, frozen result set</text>
+<rect x="614" y="418" width="262" height="140" rx="8" class="au"/>
+<text x="626" y="440" class="ttl">SHA-256 Data Integrity Audit</text>
+<text x="626" y="460" class="sub">load_all() in app.py re-hashes the 4 files</text>
+<text x="626" y="475" class="sub">at page load and compares them with</text>
+<text x="626" y="490" class="sub">SHA256SUMS.txt (reads raw bytes and</text>
+<text x="626" y="505" class="sub">LF-normalised bytes)</text>
+<text x="626" y="520" class="sub">→ VERIFIED / MISMATCH / NO REFERENCE</text>
+<rect x="904" y="84" width="472" height="540" rx="12" class="lane"/>
+<text x="918" y="106" class="lane-t">Dashboard (Ridha) — Streamlit 1.68.0 + Plotly 7.2.0 · EN / AR</text>
+<rect x="920" y="120" width="440" height="112" rx="8" class="dash"/>
+<text x="932" y="142" class="ttl">Tab 1 · Operator View (Verified)</text>
+<text x="932" y="160" class="sub">Action Banner · 6 KPI cards · 24-h Telemetry</text>
+<text x="932" y="175" class="sub">Breaker Margin Gauge · 24-h chart</text>
+<text x="932" y="190" class="sub">Live Hourly Physics X-Ray &amp; alerts</text>
+<rect x="920" y="252" width="440" height="112" rx="8" class="dash"/>
+<text x="932" y="274" class="ttl">Tab 2 · Engineering &amp; Margin Lab</text>
+<text x="932" y="292" class="sub">Financial Waterfall</text>
+<text x="932" y="307" class="sub">S0 / S1 / S2 table &amp; bar charts</text>
+<text x="932" y="322" class="sub">PF / Unbalance sandbox &amp; CO2 estimate</text>
+<rect x="920" y="384" width="440" height="112" rx="8" class="dash"/>
+<text x="932" y="406" class="ttl">Tab 3 · Verification, Audit &amp; Exports</text>
+<text x="932" y="424" class="sub">7/7 automated checks · requirements R1–R6</text>
+<text x="932" y="439" class="sub">SHA-256 integrity audit table</text>
+<text x="932" y="454" class="sub">Exports: 24-h CSV · Daily Action Brief · Audit JSON</text>
+<text x="920" y="560" class="io">Read-only: no login, no personal data, no equipment or breaker control.</text>
+<text x="920" y="577" class="io">Only feeder voltage drop and the what-if sandbox are computed in the app.</text>
+<path class="flow" d="M244,154 L266,154 L266,170 L286,170"/>
+<path class="flow" d="M244,258 L266,258 L266,200 L286,200"/>
+<path class="flow" d="M244,362 L266,362 L266,330 L286,330"/>
+<path class="flow" d="M422,232 L422,252"/>
+<text x="430" y="246" class="lbl">24 h dataset</text>
+<path class="flow" d="M556,330 L586,330 L586,250 L612,250"/>
+<path class="flow" d="M556,482 L596,482 L596,300 L612,300" stroke-dasharray="0"/>
+<path class="flow" d="M745,382 L745,416"/>
+<text x="753" y="404" class="lbl">verify</text>
+<path class="flow" d="M876,180 L918,180"/>
+<path class="flow" d="M876,320 L898,320 L898,324 L918,324"/>
+<path class="flow2" d="M876,500 L918,450"/>
+<text x="614" y="582" class="lbl" fill="#b45309">dashed arrow = audit status shown in Tab 3</text>
+<text x="24" y="660" class="cap">Result (frozen run): Grid-only 773.42 SAR/day @ 282.00 kW → Rule-Based 486.89 SAR/day @ 203.91 kW → AI 462.90 SAR/day @ 121.48 kW (196.4 A, 500 SAR/month band).</text>
+<text x="24" y="680" class="cap">AI vs Grid-only: −40.15 % bill, −56.92 % peak.  AI vs Rule-Based: −4.93 % bill ≈ 8,756 SAR/year.  Optimiser 6.7 ± 0.2 ms (n = 30).  7/7 checks PASS.</text>
 </svg>

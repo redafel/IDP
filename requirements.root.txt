@@ -1,0 +1,7 @@
+# Dashboard dependencies (used by Streamlit Community Cloud and for local runs).
+# Python 3.12.10. Streamlit 1.68.0 needs Python >= 3.11.
+#
+# The backend scripts in scripts/ use the Python 3 standard library ONLY and need none of these packages;
+# only dashboard_streamlit/app.py needs streamlit and plotly.
+streamlit==1.68.0
+plotly==7.2.0
