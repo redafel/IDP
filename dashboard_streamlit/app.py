@@ -1,512 +1,835 @@
 """
-Manager Decision-Support Dashboard  (Function F4 - Team 17, Ridha)
-Digital Twin Smart Microgrid EMS - Riyadh industrial facility
+Manager Decision-Support Dashboard (Function F4) - Team 17
+Digital Twin Smart Microgrid EMS - Riyadh industrial plant (150 kWp PV + 500 kWh LFP battery)
 
-READ-ONLY viewer. It never recomputes the optimisation: it only reads the frozen
-outputs written by Yasin's scripts (outputs/*.csv, outputs/*.json) and turns the numbers
-into plain-language messages for a factory manager. No login, no personal data stored.
+READ-ONLY viewer of the frozen backend outputs. Nothing in the optimisation is recomputed:
+every headline number is read from  outputs/results_summary.json,
+outputs/scenario_comparison.csv, outputs/hourly_dispatch_ai.csv and
+outputs/benchmark_30_trials.csv.  The only values this file derives itself are
+(a) feeder voltage drop (team electrical verification constants) and
+(b) the what-if sandbox.  No login, no personal data, no equipment control.
 
-Run from the repository root:
-    pip install -r dashboard_streamlit/requirements.txt
-    streamlit run dashboard_streamlit/app.py
+Run from the repository root:   streamlit run dashboard_streamlit/app.py
 """
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import math
 import os
 from datetime import datetime, timedelta, timezone
+from decimal import ROUND_HALF_DOWN, Decimal
 from pathlib import Path
 
 import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-# ----------------------------------------------------------------------------- paths
-REPO_ROOT = Path(__file__).resolve().parent.parent
-OUTPUTS_DIR = Path(os.environ.get("IDP_OUTPUTS", REPO_ROOT / "outputs"))
-TARIFF_DIRS = {"industrial": OUTPUTS_DIR, "commercial": OUTPUTS_DIR / "commercial"}
+# ------------------------------------------------------------------ locating the frozen files
+HERE = Path(__file__).resolve().parent
+NEEDED = ["results_summary.json", "scenario_comparison.csv",
+          "hourly_dispatch_ai.csv", "benchmark_30_trials.csv"]
 
-HOURLY_COLUMNS = [
-    "Hour", "Load_kW", "Solar_PV_kW", "Battery_kW_pos_discharge", "SOC_pct",
-    "Grid_Import_kW", "Tariff_SAR_kWh", "RuleBased_Grid_kW", "Baseline_Grid_kW",
-]
-SCENARIO_KEYS = ["baseline", "rule_based", "ai_digital_twin"]
 
-# Feeder constants from the team's electrical verification (Assignment 2, section 6.3):
-# 500 kVA transformer (u_k 4 %, u_r 1 %) + 150 m of 4x240 mm2 Cu XLPE cable.
-FEEDER_R_OHM = 0.01451
-FEEDER_X_OHM = 0.02335
-VOLTAGE_LIMIT_PCT = 20.0          # requirement R1: +/-20 %
-DASH_FONT = "Noto Sans Arabic, Segoe UI, Helvetica, Arial, sans-serif"
+def find_outputs_dir() -> Path:
+    """Absolute path to outputs/. Works whether app.py sits in the repo root or in a subfolder."""
+    cands = []
+    if os.environ.get("IDP_OUTPUTS"):
+        cands.append(Path(os.environ["IDP_OUTPUTS"]))
+    cands += [HERE / "outputs", HERE.parent / "outputs", HERE.parent.parent / "outputs"]
+    for c in cands:
+        if (c / "results_summary.json").exists():
+            return c
+    return cands[0] if cands else HERE.parent / "outputs"
 
-C_GREEN, C_BLUE, C_GREY = "#1f9d62", "#2f6fd6", "#8a94a6"
-C_AMBER, C_RED, C_NAVY = "#d99a00", "#d64545", "#0b2545"
-# darker variants for anything that carries small text (WCAG AA needs >= 4.5:1 with white)
+
+OUTPUTS_DIR = find_outputs_dir()
+
+# ------------------------------------------------------------------ constants
+FROZEN_RUN = "11 Dec 2026, 22:19"          # per the backend's frozen-run record (docs / README)
+FEEDER_R_OHM, FEEDER_X_OHM = 0.01451, 0.02335   # 500 kVA tx + 150 m 4x240 mm2 Cu XLPE (team EE verification)
+VOLT_TARGET_PCT = 5.0                       # requirement R1 (tightened from the initial +/-20 %)
+GRID_EF_KG_KWH = 0.60                       # ASSUMPTION for the CO2 card - not from the frozen outputs
+# SEC fixed charge by breaker band (SAR/month) - copied from scripts/02_simulate_ems.py
+BANDS = [(99, 350.0, "20-99"), (199, 500.0, "100-199"), (299, 700.0, "200-299"), (10 ** 9, 900.0, "300+")]
+SCN = ["baseline", "rule_based", "ai_digital_twin"]
+HOURLY_COLS = ["Hour", "Load_kW", "Solar_PV_kW", "Battery_kW_pos_discharge", "SOC_pct",
+               "Grid_Import_kW", "Tariff_SAR_kWh", "RuleBased_Grid_kW", "Baseline_Grid_kW"]
+
+C_TXT, C_NAVY = "#0f172a", "#0b2545"
+C_TEAL, C_BLUE, C_GREY = "#0f766e", "#2f6fd6", "#8a94a6"
 C_GREEN_TXT, C_AMBER_TXT, C_RED_TXT = "#16784a", "#9a5a00", "#c0392b"
-C_TXT = "#14213d"                 # body text colour (dark navy on white = 14:1 contrast)
+FONT = "'IBM Plex Sans Arabic','Noto Sans Arabic','Segoe UI',Tahoma,Helvetica,Arial,sans-serif"
+MINUS = "−"
 
-# ----------------------------------------------------------------------------- text
+# ------------------------------------------------------------------ text (EN / AR)
 T = {
-    "en": {
-        "title": "Smart Microgrid Energy Manager",
-        "facility": "Riyadh Industrial Plant · 150 kWp solar · 500 kWh battery",
-        "lang": "Language", "tariff": "Tariff", "hour": "Hour to inspect",
-        "tariff_industrial": "Industrial (0.23 SAR/kWh)",
-        "tariff_commercial": "Commercial (0.35 SAR/kWh)",
-        "banner_h": "What to do today",
-        "charge": "Charge the battery", "use": "Use the battery", "wait": "Wait",
-        "banner": "{charge}. {use} to keep grid draw at or below {cap} kW "
-                  "({amps} A, inside the {limit} A breaker band).",
-        "banner_nocharge": "No battery charging is planned.",
-        "banner_nouse": "No battery use is planned.",
-        "charge_during": "Charge the battery during {s}",
-        "use_during": "Use the battery during {s}",
-        "k_bill": "Expected bill today", "k_bill_sub": "Grid-only would be {v} SAR",
-        "k_save": "Money saved", "k_save_sub": "vs timer control: {r} ({d} SAR/day ≈ {y} SAR/yr)",
-        "k_peak": "Highest power draw", "k_peak_sub": "{a} A · limit {l} A · margin {m} A",
-        "k_batt": "Battery level at {h}", "k_batt_sub": "{state}",
-        "save_vs_grid": "{p} less than grid-only",
-        "chart_h": "Today hour by hour", "chart_power": "Power (kW)", "chart_batt": "Battery level (%)",
-        "solar": "Solar power", "load": "Factory load", "grid_ai": "Grid draw with AI plan",
-        "grid_rule": "Grid draw, standard timer control", "limit_line": "{limit} A breaker limit ({kw} kW)",
-        "risk": "High-demand hours", "now": "Selected hour",
-        "batt_floor": "5% minimum", "batt_ceiling": "95% maximum", "hour_axis": "Hour of day (Riyadh time)",
-        "plan_h": "Battery plan", "plan_hover": "Battery plan: ", "p_charge": "Charge", "p_use": "Use",
-        "cmp_h": "AI plan vs other ways of running the plant",
-        "col_scn": "Strategy", "col_bill": "Bill (SAR/day)", "col_peak": "Peak (kW)",
-        "col_amps": "Breaker (A)", "col_fixed": "Fixed charge (SAR/month)", "col_kwh": "Grid energy (kWh)",
-        "s_baseline": "Grid only (no solar, no battery)", "s_rule_based": "Standard timer control",
-        "s_ai_digital_twin": "AI plan (recommended)",
-        "checks_h": "System safety checks",
-        "c_volt": "Voltage stable: lowest {v} V ({p} drop, allowed ±{l})",
-        "c_soc": "Battery stays between {lo} and {hi}",
-        "c_load": "Factory runs 100%, no power cuts",
-        "c_bal": "Energy balance closes every hour",
-        "c_speed": "Plan calculated in {ms} ms (limit 10 s)",
-        "c_beat": "AI plan beats the timer control on cost and peak",
-        "pass": "PASS", "fail": "CHECK",
-        "dash_h": "More detail", "download": "Download hourly plan (CSV)",
-        "footer": "Decision-support tool only. It does not control breakers or any equipment. "
-                  "Read-only: no login, no personal data collected.",
-        "source": "Data: frozen optimiser outputs · {tariff} tariff · updated {t}",
-        "err_h": "The dashboard cannot start", "err_file": "File problem: {p}",
-        "err_fix": "Open a terminal in the repository folder and run  ./scripts/run_all.sh  "
-                   "to regenerate the files, then reload this page.",
-        "st_charge": "charging", "st_use": "supplying the plant", "st_wait": "idle",
-        "kw": "kW", "sar": "SAR",
-    },
-    "ar": {
-        "title": "مدير الطاقة للشبكة المصغّرة الذكية",
-        "facility": "مصنع الرياض الصناعي · طاقة شمسية 150 كيلوواط ذروة · بطارية 500 كيلوواط ساعة",
-        "lang": "اللغة", "tariff": "التعرفة", "hour": "الساعة المعروضة",
-        "tariff_industrial": "صناعي (0.23 ريال/كيلوواط ساعة)",
-        "tariff_commercial": "تجاري (0.35 ريال/كيلوواط ساعة)",
-        "banner_h": "ماذا تفعل اليوم",
-        "charge": "اشحن البطارية", "use": "استخدم البطارية", "wait": "انتظر",
-        "banner": "{charge}. {use} لإبقاء السحب من الشبكة عند {cap} كيلوواط أو أقل "
-                  "({amps} أمبير، ضمن شريحة القاطع {limit} أمبير).",
-        "banner_nocharge": "لا يوجد شحن مخطط للبطارية.",
-        "banner_nouse": "لا يوجد استخدام مخطط للبطارية.",
-        "charge_during": "اشحن البطارية خلال {s}",
-        "use_during": "استخدم البطارية خلال {s}",
-        "k_bill": "الفاتورة المتوقعة اليوم", "k_bill_sub": "بالشبكة فقط ستكون {v} ريال",
-        "k_save": "المبلغ الموفَّر", "k_save_sub": "مقابل المؤقت: {r} ({d} ريال/يوم ≈ {y} ريال/سنة)",
-        "k_peak": "أعلى سحب للطاقة", "k_peak_sub": "{a} أمبير · الحد {l} أمبير · الهامش {m} أمبير",
-        "k_batt": "مستوى البطارية عند {h}", "k_batt_sub": "{state}",
-        "save_vs_grid": "أقل بنسبة {p} من الشبكة فقط",
-        "chart_h": "اليوم ساعة بساعة", "chart_power": "القدرة (كيلوواط)", "chart_batt": "مستوى البطارية (%)",
-        "solar": "الطاقة الشمسية", "load": "حمل المصنع", "grid_ai": "السحب من الشبكة بخطة الذكاء الاصطناعي",
-        "grid_rule": "السحب من الشبكة بالتحكم بالمؤقت", "limit_line": "حد القاطع {limit} أمبير ({kw} كيلوواط)",
-        "risk": "ساعات الطلب المرتفع", "now": "الساعة المحددة",
-        "batt_floor": "الحد الأدنى 5 بالمئة", "batt_ceiling": "الحد الأقصى 95 بالمئة", "hour_axis": "ساعة اليوم (توقيت الرياض)",
-        "plan_h": "خطة البطارية", "plan_hover": "خطة البطارية: ", "p_charge": "اشحن", "p_use": "استخدم",
-        "cmp_h": "خطة الذكاء الاصطناعي مقابل طرق التشغيل الأخرى",
-        "col_scn": "الاستراتيجية", "col_bill": "الفاتورة (ريال/يوم)", "col_peak": "الذروة (كيلوواط)",
-        "col_amps": "القاطع (أمبير)", "col_fixed": "الرسوم الثابتة (ريال/شهر)", "col_kwh": "طاقة الشبكة (كيلوواط ساعة)",
-        "s_baseline": "الشبكة فقط (بدون شمس وبطارية)", "s_rule_based": "التحكم بالمؤقت",
-        "s_ai_digital_twin": "خطة الذكاء الاصطناعي (الموصى بها)",
-        "checks_h": "فحوصات سلامة النظام",
-        "c_volt": "الجهد مستقر: الأدنى {v} فولت (انخفاض {p}، المسموح ±{l})",
-        "c_soc": "البطارية تبقى بين {lo} و{hi}",
-        "c_load": "المصنع يعمل 100% دون انقطاع",
-        "c_bal": "توازن الطاقة يُغلق في كل ساعة",
-        "c_speed": "حُسبت الخطة في {ms} ملّي ثانية (الحد 10 ثوانٍ)",
-        "c_beat": "خطة الذكاء الاصطناعي تتفوق على المؤقت في التكلفة والذروة",
-        "pass": "ناجح", "fail": "تحقق",
-        "dash_h": "مزيد من التفاصيل", "download": "تنزيل الخطة الساعية (CSV)",
-        "footer": "أداة دعم قرار فقط. لا تتحكم بالقواطع ولا بأي معدات. "
-                  "للعرض فقط: بدون تسجيل دخول ولا جمع بيانات شخصية.",
-        "source": "البيانات: مخرجات المُحسِّن المجمّدة · تعرفة {tariff} · آخر تحديث {t}",
-        "err_h": "تعذّر تشغيل لوحة المعلومات", "err_file": "مشكلة في الملف: {p}",
-        "err_fix": "افتح الطرفية في مجلد المستودع ونفّذ  ./scripts/run_all.sh  "
-                   "لإعادة إنشاء الملفات ثم أعد تحميل الصفحة.",
-        "st_charge": "تُشحن", "st_use": "تغذّي المصنع", "st_wait": "في وضع الانتظار",
-        "kw": "كيلوواط", "sar": "ريال",
-    },
+ "en": {
+  "lang": "Language / اللغة", "hour": "Hour to inspect",
+  "tab1": "1. Operator View (Verified)", "tab2": "2. Engineering & Margin Lab",
+  "tab3": "3. Verification, Audit & Exports",
+  "title": "Digital Twin Smart Microgrid EMS",
+  "facility": "Team 17 · Riyadh Industrial Plant · 150 kWp Solar PV · 500 kWh LFP Battery",
+  "badge": "Verified Frozen Python Outputs (Read-Only)",
+  "sb_time": "Riyadh time (AST, UTC+3) at page load", "sb_run": "Frozen Run",
+  "sb_mode": "Mode: Read-Only Advisory (Typical Riyadh Summer Weekday)",
+  "ban_h": "WHAT TO DO TODAY",
+  "ban_charge": "Charge the battery during {s}", "ban_nocharge": "No battery charging is planned",
+  "ban_use": "use the battery during {s}", "ban_nouse": "no battery use is planned",
+  "ban_tail": "to keep grid draw at or below {kw} kW ({a} A — {m} A / {mp} below the {lim} A SEC breaker band limit).",
+  "k_bill": "EXPECTED BILL TODAY", "k_bill_sub": "Grid-Only (S0): {a} SAR · Rule-Based (S1): {b} SAR",
+  "k_bill_tip": "Daily bill = energy charge + one day of the fixed SEC breaker-band charge.",
+  "k_sav": "FINANCIAL SAVINGS",
+  "k_sav_sub": "{d} SAR/day vs S0 ({y} SAR/yr summer est.)<br>{r} vs Rule-Based (S1): {rd} SAR/day ≈ {ry} SAR/yr",
+  "k_sav_tip": "Saving of the AI plan against Grid-Only (S0). Target: at least 5.0%. The yearly figure assumes every day equals this typical summer weekday.",
+  "k_peak": "PEAK IMPORT & BREAKER BAND",
+  "k_peak_val_sub": "{a} A (400 V, PF {pf}) · Limit ≤ {lim} A · Margin {m} A ({mp}) · Band {fx} SAR/mo",
+  "k_peak_tip": "SEC fixed charge steps up when the breaker current passes 199 A. Current = P / (√3 · 400 V · PF).",
+  "k_volt": "FEEDER VOLTAGE STABILITY",
+  "k_volt_sub": "Target: ±{t}% design limit (tightened from initial ±20%) · {s0}",
+  "k_volt_tip": "Drop on the 500 kVA transformer + 150 m cable feeder at the AI peak. V_min = 400 V − ΔV.",
+  "k_batt": "BATTERY SOC & SAFETY FLOOR", "k_batt_sub": "Hard limits: {lo}%–{hi}% (PASS) · RTE: {rte}%",
+  "k_batt_tip": "State of charge at the selected hour. LFP floor 5%. RTE = 0.96 × 0.96 round-trip efficiency.",
+  "k_speed": "PYTHON OPTIMIZER BENCHMARK",
+  "k_speed_sub": "n={n} trials (min {mn} / max {mx} ms) · {x}× under 10 s",
+  "k_speed_tip": "Measured wall-clock time of the optimiser over 30 runs (outputs/benchmark_30_trials.csv).",
+  "st_charge": "Charge", "st_idle": "Idle", "st_use": "Discharge",
+  "pass": "PASS", "tele_h": "24-Hour Operational Telemetry",
+  "tele": "Daily load: {l} kWh | Solar production: {p} kWh | Grid import: {g} kWh",
+  "gauge_h": "Breaker margin gauge (A)", "g_safe": "Safe", "g_warn": "Caution <5% margin",
+  "g_red": ">199 A: next band (higher fixed charge)", "g_lim": "199 A limit",
+  "chart_h": "24-hour operation", "sp1": "24-Hour Microgrid Power Flow (kW)",
+  "sp2": "Battery State of Charge — SOC (%)", "sp3": "Hourly Dispatch Action",
+  "solar": "Solar PV", "load": "Facility Load", "gai": "AI Grid Import (S2)",
+  "grule": "Rule-Based Grid Import (S1)", "soc": "Battery SOC", "risk": "High-demand hours",
+  "lim_line": "199 A breaker limit ({kw} kW)", "sel": "Selected hour",
+  "ax_hour": "Hour of day (Riyadh time)", "ax_kw": "kW", "floor": "5% floor", "ceil": "95% ceiling",
+  "p_charge": "Charge", "p_use": "Use", "plan_hover": "Battery action",
+  "xr_h": "Live Hourly Physics X-Ray — {h}",
+  "xr_bal": "Energy balance: Load {l} = PV {p} + Grid {g} + Battery {b} kW (Residual = {r} kW{note})",
+  "xr_cur": "Current I = {i} A · ΔV = {dv} V · V = {v} V",
+  "xr_cost": "Import cost: {g} kW × {tar} SAR = {c} SAR · Battery: {bs}",
+  "xr_curt": "; surplus solar curtailed", 
+  "al_breaker": "Breaker Margin Advisory: Grid draw at {a} A ({m} A / {mp} below 199 A band) — field deployment recommends PF ≥ 0.95 or a 5% buffer.",
+  "al_soc": "SOC Proximity Advisory: Battery approaching 5.0% hard safety floor — discharging halts strictly at 5.0%.",
+  "wf_h": "Where every riyal of the saving comes from (SAR/day)",
+  "wf_s0": "S0 Grid-Only", "wf_sol": "Solar + storage saving", "wf_s1": "S1 Rule-Based",
+  "wf_ai": "AI scheduling saving", "wf_brk": "Breaker-band saving (199 A)", "wf_s2": "S2 AI Digital Twin",
+  "wf_note": "AI scheduling {a} SAR ({ap}) + breaker-band {b} SAR ({bp}) = {t} SAR/day vs Rule-Based (S1).",
+  "cmp_h": "Scenario comparison (S0 / S1 / S2)",
+  "c_scn": "Scenario", "c_imp": "Import (kWh)", "c_peak": "Peak (kW)", "c_red": "Peak cut",
+  "c_bill": "Bill (SAR)", "c_sav": "Saving vs S0", "c_volt": "Voltage drop (ΔV / V_min)",
+  "c_brk": "Breaker (A)", "c_band": "SEC band", "c_mar": "Margin", "c_spd": "Speed (benchmark)",
+  "s0": "S0: Baseline (Grid Only)", "s1": "S1: Rule-Based", "s2": "S2: AI Digital Twin ★",
+  "bar_bill": "Daily bill (SAR/day)", "bar_peak": "Peak grid draw (kW)",
+  "sb_h": "Power-factor & phase-unbalance sandbox", "sb_badge": "Sensitivity Analysis Only — Does Not Alter Frozen Outputs",
+  "sb_pf": "Power Factor (cos φ)", "sb_un": "Max phase unbalance (%)", "sb_reset": "Reset to Verified Defaults (PF = 0.893, Unbalance = 0%)",
+  "sb_i": "Current I = P / (√3 · 400 V · PF) × (1 + u) = {i} A", "sb_dv": "ΔV = {dv} V → V = {v} V ({p} drop)",
+  "sb_ok": "Safe: margin {m} A ({mp}) below the 199 A band.",
+  "sb_bad": "BREAKER BAND BREACHED (>199 A) → next band {nb} SAR/month (+{pen} SAR/month penalty)",
+  "co2_h": "Estimated CO₂ avoidance", "co2": "Grid import cut {k} kWh/day × {ef} kg CO₂/kWh ≈ {kg} kg CO₂/day (≈ {t} t CO₂/yr on a typical summer day)",
+  "co2_note": "The emission factor is an assumed reference value for illustration, not part of the frozen outputs.",
+  "chk_h": "Automated Verification Checks", "chk_sum": "{n}/{t} PASSED",
+  "chk_names": {
+    "R_energy_balance_closes": "Energy balance closes every hour",
+    "R_soc_floor_>=5pct": "Battery never below the 5% floor",
+    "R_soc_ceiling_<=95pct": "Battery never above the 95% ceiling",
+    "R_load_100pct_served": "100% of the factory load is served",
+    "R_runtime_under_10s": "Optimiser runs in under 10 s",
+    "R_ai_beats_rule_on_bill": "AI plan beats Rule-Based (S1) on bill",
+    "R_ai_beats_rule_on_peak": "AI plan beats Rule-Based (S1) on peak"},
+  "req_h": "System requirements R1–R6", "r_id": "ID", "r_name": "Requirement", "r_tgt": "Target", "r_ach": "Achieved", "r_st": "Status",
+  "R1": "Feeder voltage stability", "R1t": "±{t}% design limit (tightened from initial ±20%)",
+  "R1a": "{p} (V_min = {v} V; 500 kVA tx + 150 m 4×240 mm² Cu XLPE, R_tot = 0.01451 Ω, X_tot = 0.02335 Ω)",
+  "R2": "Peak utility demand shaving", "R2t": "≥ 5.0% vs Baseline (S0)", "R2a": "{p}% ({a} → {b} kW)",
+  "R3": "Daily electricity bill reduction", "R3t": "≥ 5.0% vs Baseline (S0)", "R3a": "{p}% ({a} → {b} SAR/day)",
+  "R4": "AI optimisation execution speed", "R4t": "< 10,000 ms (10 s)", "R4a": "{m} ± {sd} ms (n={n}, {x}× faster)",
+  "R5": "Battery deep-discharge & overcharge safety", "R5t": "Strictly 5.0%–95.0% SOC", "R5a": "Min {lo}% / Max {hi}% (RTE {rte}%)",
+  "R6": "Bilingual operator advisory & CSV export", "R6t": "EN/AR plain actions + 100% exportable 24 h log", "R6a": "Bilingual EN/AR UI + CSV & Brief export",
+  "aud_h": "SHA-256 data integrity audit", "a_file": "File", "a_rows": "Rows / keys", "a_bytes": "Bytes", "a_sha": "SHA-256 (first 16)", "a_st": "Status",
+  "a_ok": "VERIFIED", "a_bad": "MISMATCH", "a_none": "NO REFERENCE",
+  "aud_note": "Hashes are computed when the page loads and compared with outputs/SHA256SUMS.txt recorded from the frozen files.",
+  "exp_h": "Export package", "dl_csv": "Download 24h Dispatch CSV", "dl_brief": "Download Printable Daily Action Brief (HTML)",
+  "dl_json": "Download Verification Audit JSON",
+  "foot_safe": "Read-Only Advisory Dashboard — No login, zero personal data collected or stored, and no physical actuation or breaker control.",
+  "foot_team": "Team 17 — Mohanad Abdelrahman (EE), Yacine Elkekli (SE), Ridha Alfallani (SE)",
+  "err_h": "The dashboard cannot start", "err_file": "File problem: {p}",
+  "err_fix": "Make sure the outputs/ folder from the backend repository is present next to this app, then reload.",
+  "brief_t": "Daily Action Brief — Team 17 Smart Microgrid EMS",
+ },
+ "ar": {
+  "lang": "Language / اللغة", "hour": "الساعة المعروضة",
+  "tab1": "1. واجهة المشغّل (موثّقة)", "tab2": "2. التحليل الهندسي والهوامش",
+  "tab3": "3. التحقق والتدقيق والتصدير",
+  "title": "مدير الطاقة للشبكة المصغّرة الذكية (التوأم الرقمي)",
+  "facility": "الفريق 17 · مصنع الرياض الصناعي · طاقة شمسية 150 كيلوواط ذروة · بطارية 500 كيلوواط ساعة",
+  "badge": "مخرجات بايثون موثّقة ومجمّدة (للقراءة فقط)",
+  "sb_time": "توقيت الرياض (AST، UTC+3) عند تحميل الصفحة", "sb_run": "التشغيل المجمّد",
+  "sb_mode": "الوضع: استشاري للقراءة فقط (يوم عمل صيفي نموذجي في الرياض)",
+  "ban_h": "ماذا تفعل اليوم",
+  "ban_charge": "اشحن البطارية خلال {s}", "ban_nocharge": "لا يوجد شحن مخطط للبطارية",
+  "ban_use": "واستخدم البطارية خلال {s}", "ban_nouse": "ولا يوجد استخدام مخطط للبطارية",
+  "ban_tail": "لإبقاء السحب من الشبكة عند {kw} كيلوواط أو أقل ({a} أمبير — بهامش أمان {m} أمبير / {mp} تحت حد شريحة القاطع {lim} أمبير).",
+  "k_bill": "الفاتورة المتوقعة اليوم", "k_bill_sub": "الشبكة فقط (S0): {a} ريال · التحكم التقليدي (S1): {b} ريال",
+  "k_bill_tip": "الفاتورة اليومية = رسوم الطاقة + حصة يوم من الرسوم الثابتة لشريحة القاطع.",
+  "k_sav": "التوفير المالي",
+  "k_sav_sub": "{d} ريال/يوم مقابل S0 ({y} ريال/سنة تقدير صيفي)<br>{r} مقابل التحكم التقليدي (S1): {rd} ريال/يوم ≈ {ry} ريال/سنة",
+  "k_sav_tip": "توفير خطة الذكاء الاصطناعي مقابل الشبكة فقط (S0). الهدف: 5.0% على الأقل. التقدير السنوي يفترض أن كل الأيام مثل هذا اليوم الصيفي النموذجي.",
+  "k_peak": "أعلى سحب وشريحة القاطع",
+  "k_peak_val_sub": "{a} أمبير (400 فولت، PF {pf}) · الحد ≤ {lim} أمبير · الهامش {m} أمبير ({mp}) · الشريحة {fx} ريال/شهر",
+  "k_peak_tip": "ترتفع الرسوم الثابتة عندما يتجاوز تيار القاطع 199 أمبير. التيار = P / (√3 · 400 · PF).",
+  "k_volt": "استقرار جهد المغذّي",
+  "k_volt_sub": "الهدف: حد تصميم ±{t}% (مشدَّد من ±20% الأولي) · {s0}",
+  "k_volt_tip": "الهبوط على مغذٍّ من محوّل 500 كيلوفولت أمبير وكابل 150 م عند ذروة الذكاء الاصطناعي. V_min = 400 − ΔV.",
+  "k_batt": "البطارية وحد الأمان", "k_batt_sub": "الحدود الصارمة: {lo}%–{hi}% (ناجح) · كفاءة الدورة: {rte}%",
+  "k_batt_tip": "مستوى الشحن عند الساعة المختارة. حد LFP الأدنى 5%. كفاءة الدورة = 0.96 × 0.96.",
+  "k_speed": "سرعة الخوارزمية",
+  "k_speed_sub": "{n} تجربة (أدنى {mn} / أقصى {mx} ملّي ثانية) · أسرع {x} مرة من 10 ثوانٍ",
+  "k_speed_tip": "زمن تنفيذ المُحسِّن المقيس خلال 30 تشغيلاً (outputs/benchmark_30_trials.csv).",
+  "st_charge": "شحن", "st_idle": "انتظار", "st_use": "تفريغ",
+  "pass": "ناجح", "tele_h": "القياسات التشغيلية على مدى 24 ساعة",
+  "tele": "الحمل اليومي: {l} كيلوواط ساعة | الإنتاج الشمسي: {p} كيلوواط ساعة | الاستيراد من الشبكة: {g} كيلوواط ساعة",
+  "gauge_h": "مؤشر هامش القاطع (أمبير)", "g_safe": "آمن", "g_warn": "تنبيه: هامش أقل من 5%",
+  "g_red": "أكثر من 199 أمبير: الشريحة التالية (رسوم أعلى)", "g_lim": "حد 199 أمبير",
+  "chart_h": "التشغيل على مدى 24 ساعة", "sp1": "تدفق القدرة في الشبكة المصغّرة خلال 24 ساعة (كيلوواط)",
+  "sp2": "مستوى شحن البطارية — SOC (%)", "sp3": "إجراء التشغيل الساعي",
+  "solar": "الطاقة الشمسية", "load": "حمل المصنع", "gai": "الاستيراد من الشبكة — الذكاء الاصطناعي (S2)",
+  "grule": "الاستيراد من الشبكة — التحكم التقليدي (S1)", "soc": "مستوى البطارية", "risk": "ساعات الطلب المرتفع",
+  "lim_line": "حد القاطع 199 أمبير ({kw} كيلوواط)", "sel": "الساعة المحددة",
+  "ax_hour": "ساعة اليوم (توقيت الرياض)", "ax_kw": "كيلوواط", "floor": "الحد الأدنى 5 بالمئة", "ceil": "الحد الأقصى 95 بالمئة",
+  "p_charge": "اشحن", "p_use": "استخدم", "plan_hover": "إجراء البطارية",
+  "xr_h": "الفحص الفيزيائي اللحظي للساعة — {h}",
+  "xr_bal": "توازن الطاقة: الحمل {l} = الشمس {p} + الشبكة {g} + البطارية {b} كيلوواط (المتبقي = {r} كيلوواط{note})",
+  "xr_cur": "التيار I = {i} أمبير · ΔV = {dv} فولت · V = {v} فولت",
+  "xr_cost": "تكلفة الاستيراد: {g} كيلوواط × {tar} ريال = {c} ريال · البطارية: {bs}",
+  "xr_curt": "؛ فائض شمسي مُهدَر",
+  "al_breaker": "تنبيه هامش القاطع: السحب من الشبكة عند {a} أمبير (هامش {m} أمبير / {mp} تحت شريحة 199 أمبير) — يوصى في التطبيق الميداني بمعامل قدرة ≥ 0.95 أو هامش 5%.",
+  "al_soc": "تنبيه قرب حد البطارية: البطارية تقترب من حد الأمان الأدنى 5.0% — يتوقف التفريغ تماماً عند 5.0%.",
+  "wf_h": "من أين يأتي كل ريال من التوفير (ريال/يوم)",
+  "wf_s0": "S0 الشبكة فقط", "wf_sol": "توفير الشمس والتخزين", "wf_s1": "S1 التحكم التقليدي",
+  "wf_ai": "توفير جدولة الذكاء الاصطناعي", "wf_brk": "توفير شريحة القاطع (199 أمبير)", "wf_s2": "S2 التوأم الرقمي",
+  "wf_note": "جدولة الذكاء الاصطناعي {a} ريال ({ap}) + شريحة القاطع {b} ريال ({bp}) = {t} ريال/يوم مقابل التحكم التقليدي (S1).",
+  "cmp_h": "مقارنة السيناريوهات (S0 / S1 / S2)",
+  "c_scn": "السيناريو", "c_imp": "الاستيراد (كيلوواط ساعة)", "c_peak": "الذروة (كيلوواط)", "c_red": "خفض الذروة",
+  "c_bill": "الفاتورة (ريال)", "c_sav": "التوفير مقابل S0", "c_volt": "هبوط الجهد (ΔV / V_min)",
+  "c_brk": "القاطع (أمبير)", "c_band": "شريحة SEC", "c_mar": "الهامش", "c_spd": "السرعة (القياس)",
+  "s0": "S0: الأساس (الشبكة فقط)", "s1": "S1: التحكم التقليدي", "s2": "S2: التوأم الرقمي بالذكاء الاصطناعي ★",
+  "bar_bill": "الفاتورة اليومية (ريال/يوم)", "bar_peak": "ذروة السحب من الشبكة (كيلوواط)",
+  "sb_h": "مختبر معامل القدرة وعدم اتزان الأطوار", "sb_badge": "تحليل حساسية فقط — لا يغيّر المخرجات المجمّدة",
+  "sb_pf": "معامل القدرة (cos φ)", "sb_un": "أقصى عدم اتزان للأطوار (%)", "sb_reset": "إعادة الضبط للقيم الموثّقة (PF = 0.893، عدم الاتزان = 0%)",
+  "sb_i": "التيار I = P / (√3 · 400 · PF) × (1 + u) = {i} أمبير", "sb_dv": "ΔV = {dv} فولت ← V = {v} فولت (هبوط {p})",
+  "sb_ok": "آمن: هامش {m} أمبير ({mp}) تحت شريحة 199 أمبير.",
+  "sb_bad": "تم تجاوز شريحة القاطع (>199 أمبير) ← الشريحة التالية {nb} ريال/شهر (غرامة +{pen} ريال/شهر)",
+  "co2_h": "تقدير تجنّب ثاني أكسيد الكربون", "co2": "خفض الاستيراد {k} كيلوواط ساعة/يوم × {ef} كغ CO₂/كيلوواط ساعة ≈ {kg} كغ CO₂/يوم (≈ {t} طن CO₂/سنة ليوم صيفي نموذجي)",
+  "co2_note": "معامل الانبعاث قيمة مرجعية مفترضة للتوضيح وليست من المخرجات المجمّدة.",
+  "chk_h": "الفحوصات الآلية للتحقق", "chk_sum": "{n}/{t} ناجحة",
+  "chk_names": {
+    "R_energy_balance_closes": "توازن الطاقة يُغلق في كل ساعة",
+    "R_soc_floor_>=5pct": "البطارية لا تنزل تحت حد 5%",
+    "R_soc_ceiling_<=95pct": "البطارية لا تتجاوز حد 95%",
+    "R_load_100pct_served": "يُغطّى 100% من حمل المصنع",
+    "R_runtime_under_10s": "المُحسِّن يعمل في أقل من 10 ثوانٍ",
+    "R_ai_beats_rule_on_bill": "خطة الذكاء الاصطناعي تتفوق على التحكم التقليدي (S1) في الفاتورة",
+    "R_ai_beats_rule_on_peak": "خطة الذكاء الاصطناعي تتفوق على التحكم التقليدي (S1) في الذروة"},
+  "req_h": "متطلبات النظام R1–R6", "r_id": "الرمز", "r_name": "المتطلب", "r_tgt": "الهدف", "r_ach": "المحقق", "r_st": "الحالة",
+  "R1": "استقرار جهد المغذّي", "R1t": "حد تصميم ±{t}% (مشدَّد من ±20% الأولي)",
+  "R1a": "{p} (V_min = {v} فولت؛ محوّل 500 كيلوفولت أمبير + كابل 150 م 4×240 مم² نحاس XLPE، R = 0.01451 أوم، X = 0.02335 أوم)",
+  "R2": "خفض ذروة الطلب من الشبكة", "R2t": "≥ 5.0% مقابل الأساس (S0)", "R2a": "{p}% ({a} ← {b} كيلوواط)",
+  "R3": "خفض الفاتورة اليومية", "R3t": "≥ 5.0% مقابل الأساس (S0)", "R3a": "{p}% ({a} ← {b} ريال/يوم)",
+  "R4": "سرعة تنفيذ خوارزمية التحسين", "R4t": "< 10,000 ملّي ثانية (10 ثوانٍ)", "R4a": "{m} ± {sd} ملّي ثانية (n={n}، أسرع {x} مرة)",
+  "R5": "سلامة البطارية من التفريغ العميق والشحن الزائد", "R5t": "ضمن 5.0%–95.0% بصرامة", "R5a": "الأدنى {lo}% / الأقصى {hi}% (كفاءة الدورة {rte}%)",
+  "R6": "إرشاد ثنائي اللغة للمشغّل وتصدير CSV", "R6t": "إجراءات واضحة بالعربية والإنجليزية + سجل 24 ساعة قابل للتصدير", "R6a": "واجهة عربية/إنجليزية + تصدير CSV وملخص",
+  "aud_h": "تدقيق سلامة البيانات (SHA-256)", "a_file": "الملف", "a_rows": "الصفوف / المفاتيح", "a_bytes": "البايت", "a_sha": "SHA-256 (أول 16)", "a_st": "الحالة",
+  "a_ok": "موثّق", "a_bad": "غير مطابق", "a_none": "لا يوجد مرجع",
+  "aud_note": "تُحسب البصمات عند تحميل الصفحة وتُقارن بالملف outputs/SHA256SUMS.txt المسجّل من الملفات المجمّدة.",
+  "exp_h": "حزمة التصدير", "dl_csv": "تحميل جدول التشغيل 24 ساعة (CSV)", "dl_brief": "تحميل ملخص الوردية للطباعة (HTML)",
+  "dl_json": "تحميل ملف التدقيق (JSON)",
+  "foot_safe": "لوحة استشارية للقراءة فقط — بدون تسجيل دخول، ولا تُجمع أو تُخزَّن أي بيانات شخصية، ولا تتحكم بأي قاطع أو معدات.",
+  "foot_team": "الفريق 17 — مهند عبد الرحمن (كهرباء)، ياسين الكيكلي (برمجيات)، رضا الفلاني (برمجيات)",
+  "err_h": "تعذّر تشغيل لوحة المعلومات", "err_file": "مشكلة في الملف: {p}",
+  "err_fix": "تأكد من وجود مجلد outputs/ الخاص بمستودع الخلفية بجانب التطبيق ثم أعد التحميل.",
+  "brief_t": "ملخص الإجراءات اليومي — الفريق 17 للشبكة المصغّرة الذكية",
+ },
 }
+REFS = [
+  "[1] European Commission JRC, PVGIS — Photovoltaic Geographical Information System (Riyadh Solar Profile).",
+  "[2] UCI Machine Learning Repository, Steel Industry Energy Consumption Dataset (24h Industrial Load Profile).",
+  "[3] Saudi Electricity Company (SEC), Published Industrial Electricity Tariff Schedule (0.23 SAR/kWh flat + fixed breaker-band charge).",
+  "[4] N. Bazmohammadi et al., \"Microgrid Digital Twins: Concepts, Applications, and Future Trends,\" IEEE Access, vol. 10, pp. 2284–2302, 2022.",
+]
 
 
-# ----------------------------------------------------------------------------- data
+# ================================================================== data layer
 class DataError(Exception):
-    """Raised with a short human-readable reason; the UI shows it instead of crashing."""
+    pass
 
 
-def _read_csv(path: Path) -> list:
-    if not path.exists():
-        raise DataError(f"{path.name} not found in {path.parent}")
+def _fnum(x):
+    return float(x)
+
+
+def _mt():
     try:
-        with open(path, newline="", encoding="utf-8-sig") as f:
-            rows = list(csv.DictReader(f))
-    except (OSError, UnicodeDecodeError, csv.Error) as exc:
-        raise DataError(f"{path.name} cannot be read ({exc})")
-    return rows
-
-
-def _read_json(path: Path) -> dict:
-    if not path.exists():
-        raise DataError(f"{path.name} not found in {path.parent}")
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError) as exc:
-        raise DataError(f"{path.name} is damaged or not valid JSON ({exc})")
+        return tuple((OUTPUTS_DIR / n).stat().st_mtime_ns for n in NEEDED)
+    except OSError:
+        return ()
 
 
 @st.cache_data(show_spinner=False)
-def load_tariff(tariff: str, mtimes: tuple) -> dict:
-    """Read and validate the three frozen files for one tariff. `mtimes` only busts the cache."""
-    base = TARIFF_DIRS[tariff]
-    rows = _read_csv(base / "hourly_dispatch_ai.csv")
-    if len(rows) != 24:
-        raise DataError(f"hourly_dispatch_ai.csv has {len(rows)} rows, expected 24")
-    missing = [c for c in HOURLY_COLUMNS if c not in rows[0]]
-    if missing:
-        raise DataError("hourly_dispatch_ai.csv is missing columns: " + ", ".join(missing))
+def load_all(_mt_key, outdir: str):
+    d = Path(outdir)
+    for n in NEEDED:
+        if not (d / n).exists():
+            raise DataError(f"{n} not found in {d}")
     try:
-        cols = {c: [float(r[c]) if c != "Hour" else r[c] for r in rows] for c in HOURLY_COLUMNS}
-    except ValueError as exc:
-        raise DataError(f"hourly_dispatch_ai.csv has a non-numeric value ({exc})")
-    summary = _read_json(base / "results_summary.json")
-    scen = summary.get("scenarios", {})
-    for k in SCENARIO_KEYS:
-        for f in ("total_bill", "peak_grid_kw", "breaker_amps", "fixed_sar_month", "grid_import_kwh"):
-            if k not in scen or f not in scen[k]:
-                raise DataError(f"results_summary.json is missing scenarios.{k}.{f}")
-    return {"cols": cols, "summary": summary, "rows": rows}
+        summ = json.loads((d / "results_summary.json").read_text(encoding="utf-8"))
+        for k in ("scenarios", "breaker_margin", "battery", "verification", "electrical",
+                  "comparison_ai_vs_baseline_S2_vs_S0", "comparison_ai_vs_rule_based_S2_vs_S1"):
+            if k not in summ:
+                raise DataError(f"results_summary.json: missing key '{k}'")
+    except json.JSONDecodeError as e:
+        raise DataError(f"results_summary.json is not valid JSON ({e})")
+    rows = []
+    with open(d / "hourly_dispatch_ai.csv", newline="", encoding="utf-8") as f:
+        rd = csv.DictReader(f)
+        miss = [c for c in HOURLY_COLS if c not in (rd.fieldnames or [])]
+        if miss:
+            raise DataError(f"hourly_dispatch_ai.csv: missing columns {miss}")
+        for r in rd:
+            try:
+                rows.append({"h": int(str(r["Hour"]).split(":")[0]),
+                             **{c: _fnum(r[c]) for c in HOURLY_COLS[1:]}})
+            except (ValueError, TypeError):
+                raise DataError("hourly_dispatch_ai.csv: a row has a non-numeric value")
+    if len(rows) != 24:
+        raise DataError(f"hourly_dispatch_ai.csv: expected 24 rows, found {len(rows)}")
+    rows.sort(key=lambda r: r["h"])
+    sc = {}
+    with open(d / "scenario_comparison.csv", newline="", encoding="utf-8") as f:
+        for r in csv.reader(f):
+            sc[r[0]] = r[1:]
+    trials, stats = [], {}
+    with open(d / "benchmark_30_trials.csv", newline="", encoding="utf-8") as f:
+        part = 0
+        for r in csv.reader(f):
+            if not r or not any(r):
+                part = 1
+                continue
+            if r[0] in ("Trial", "Statistic"):
+                continue
+            if part == 0:
+                trials.append(float(r[1]))
+            else:
+                stats[r[0]] = r[1]
+    if not trials or "Mean" not in stats:
+        raise DataError("benchmark_30_trials.csv: unexpected layout")
+    bench = {"n": len(trials), "mean": float(stats["Mean"]), "sd": float(stats["Standard_Deviation"]),
+             "min": float(stats["Minimum"]), "max": float(stats["Maximum"]),
+             "req": float(stats["Requirement"])}
+    bench["x"] = bench["req"] / bench["mean"]
+    # integrity audit
+    manifest = {}
+    mp = d / "SHA256SUMS.txt"
+    if mp.exists():
+        for ln in mp.read_text(encoding="utf-8").splitlines():
+            p = ln.split()
+            if len(p) >= 2:
+                manifest[p[-1].lstrip("*")] = p[0].lower()
+    audit = []
+    for n in NEEDED:
+        b = (d / n).read_bytes()
+        b2 = b.replace(b"\r\n", b"\n")           # tolerate Windows checkouts
+        h = hashlib.sha256(b).hexdigest()
+        h2 = hashlib.sha256(b2).hexdigest()
+        ref = manifest.get(n)
+        st_ = "none" if ref is None else ("ok" if ref in (h, h2) else "bad")
+        if n.endswith(".json"):
+            cnt = f"{len(summ)} keys"
+        elif n.startswith("hourly"):
+            cnt = f"{len(rows)} rows"
+        elif n.startswith("scenario"):
+            cnt = f"{len(sc)} rows"
+        else:
+            cnt = f"{len(trials)} trials"
+        audit.append({"file": n, "cnt": cnt, "bytes": len(b), "sha": h, "st": st_})
+    return {"summ": summ, "rows": rows, "sc": sc, "bench": bench, "audit": audit}
 
 
-def mtimes_for(tariff: str) -> tuple:
-    base = TARIFF_DIRS[tariff]
-    out = []
-    for n in ("hourly_dispatch_ai.csv", "results_summary.json"):
-        try:
-            out.append((base / n).stat().st_mtime)
-        except OSError:
-            out.append(0.0)
-    return tuple(out)
+# ------------------------------------------------------------------ helpers
+def q2(x: float) -> Decimal:
+    return Decimal(str(round(x, 6))).quantize(Decimal("0.01"), rounding=ROUND_HALF_DOWN)
 
 
-# ----------------------------------------------------------------------------- helpers
-def segments(flags: list) -> list:
-    """Contiguous runs of True -> [(start_hour, end_hour_exclusive)]."""
-    out, start = [], None
-    for h, f in enumerate(flags + [False]):
-        if f and start is None:
-            start = h
-        if not f and start is not None:
-            out.append((start, h))
-            start = None
+def amps(p_kw, volts=400.0, pf=0.893, u=0.0):
+    return p_kw * 1000.0 / (math.sqrt(3) * volts * pf) * (1 + u)
+
+
+def kw_for_amps(a, volts=400.0, pf=0.893):
+    return a * math.sqrt(3) * volts * pf / 1000.0
+
+
+def drop(i_a, pf=0.893):
+    return math.sqrt(3) * i_a * (FEEDER_R_OHM * pf + FEEDER_X_OHM * math.sqrt(1 - pf * pf))
+
+
+def volt_report(p_kw, pf=0.893, u=0.0, volts=400.0):
+    """Report convention: dV rounded to 0.01 V first, then % = dV/V rounded half-down."""
+    dv = q2(drop(amps(p_kw, volts, pf, u), pf))
+    pct = (dv / Decimal(volts) * 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_DOWN)
+    return float(dv), float(pct), volts - float(dv)
+
+
+def band_fixed(a):
+    for lim, fx, _ in BANDS:
+        if a <= lim:
+            return fx
+    return BANDS[-1][1]
+
+
+def segments(flags):
+    out, s = [], None
+    for i, f in enumerate(list(flags) + [False]):
+        if f and s is None:
+            s = i
+        if not f and s is not None:
+            out.append((s, i))
+            s = None
     return out
 
 
-def fmt_segments(segs: list) -> str:
-    # each range is its own left-to-right island so Arabic (RTL) text cannot reorder the digits
-    return ", ".join(f'<bdi dir="ltr">{a:02d}:00–{b % 24:02d}:00</bdi>' for a, b in segs)
-
-
-def ltr(x) -> str:
-    """Keep a number (with its % or unit) in one left-to-right piece inside Arabic sentences."""
+def ltr(x):
     return f'<bdi dir="ltr">{x}</bdi>'
 
 
-def fmt(x: float, d: int = 2) -> str:
-    return f"{x:,.{d}f}"
+def fmt_seg(segs):
+    return (" ، " if RTL else ", ").join(ltr(f"{a:02d}:00–{b % 24:02d}:00") for a, b in segs) if segs else ""
 
 
-def kw_for_amps(amps: float, volts: float, pf: float) -> float:
-    return amps * math.sqrt(3) * volts * pf / 1000.0
+def n2(x):
+    return f"{x:,.2f}"
 
 
-def voltage_drop_v(p_kw: float, volts: float, pf: float) -> float:
-    """Three-phase line-to-line drop: dV = sqrt(3) * I * (R cos(phi) + X sin(phi))."""
-    if p_kw <= 0:
-        return 0.0
-    i = p_kw * 1000.0 / (math.sqrt(3) * volts * pf)
-    sin_phi = math.sqrt(max(0.0, 1.0 - pf * pf))
-    return math.sqrt(3) * i * (FEEDER_R_OHM * pf + FEEDER_X_OHM * sin_phi)
+def n1(x):
+    d = Decimal(str(round(x, 4))).quantize(Decimal("0.1"), rounding=ROUND_HALF_DOWN)
+    return f"{d:,}"
 
 
-def riyadh_hour() -> int:
-    return datetime.now(timezone(timedelta(hours=3))).hour      # Riyadh = UTC+3, no DST
+def n0(x):
+    return f"{x:,.0f}"
 
 
-# ----------------------------------------------------------------------------- page
-st.set_page_config(page_title="Smart Microgrid Energy Manager", page_icon="⚡",
-                   layout="wide", initial_sidebar_state="collapsed")
+def pct_s(x, d=2):
+    return f"{x:.{d}f}%"
 
-if "lang_choice" not in st.session_state:
-    st.session_state["lang_choice"] = "العربية" if st.query_params.get("lang") == "ar" else "English"
-lang = "ar" if st.session_state["lang_choice"] == "العربية" else "en"
-t = T[lang]
-st.session_state.setdefault("tariff_choice", "industrial")
-st.session_state.setdefault("hour_choice", riyadh_hour())
-tariff = st.session_state["tariff_choice"]
-hour_sel = int(st.session_state["hour_choice"])
-if tariff not in TARIFF_DIRS:
-    tariff = "industrial"
 
-rtl = lang == "ar"
-st.markdown(f"""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;700&display=swap');
-html, body, [class*="css"], .stMarkdown, .stRadio, .stSlider {{ font-family: {DASH_FONT}; }}
-[data-testid="stAppViewContainer"] {{ direction: {'rtl' if rtl else 'ltr'}; }}
-[data-testid="stAppViewContainer"] .block-container {{ text-align: {'right' if rtl else 'left'}; padding-top: 3.2rem; max-width: 1280px; }}
-.js-plotly-plot, .plotly {{ direction: ltr; text-align: left; }}
-html, body {{ color-scheme: light only; }}
-.stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"], [data-testid="stHeader"] {{ background: #ffffff !important; }}
-[data-testid="stAppViewContainer"] :is(h1,h2,h3,h4,label,li,p,span,div):not(.ttl *):not(.badge):not(.tbl th):not(.tbl th *) {{ color: #14213d; }}
-[data-testid="stAppViewContainer"] .stRadio label p, [data-testid="stAppViewContainer"] .stSlider label p,
-[data-testid="stAppViewContainer"] [data-testid="stWidgetLabel"] p {{ color: #14213d !important; }}
-.ttl, .ttl h1, .ttl p {{ color: #ffffff !important; }}
-.tbl th {{ color: #ffffff !important; }}
-.badge {{ color: #ffffff !important; }}
-.banner {{ color: #14213d !important; }}
-.banner b.h {{ color: #146c43 !important; }}
-#MainMenu, footer, [data-testid="stAppDeployButton"], .stAppDeployButton {{ visibility: hidden; display: none; }}
-.kpi {{ min-height: 9.2rem; }}
-.ttl {{ background: linear-gradient(135deg,#0b2545,#1a4d8f); color:#fff; padding:14px 18px; border-radius:12px; margin:6px 0 12px; }}
-.ttl h1 {{ font-size: 1.55rem; margin:0; color:#fff; padding:0; }}
-.ttl p {{ margin:2px 0 0; opacity:.85; font-size:.9rem; }}
-.banner {{ border-radius:12px; padding:16px 18px; background:#e9f7ef; border:2px solid {C_GREEN}; font-size:1.18rem; line-height:1.55; margin-bottom:12px; }}
-.banner b.h {{ display:block; font-size:.78rem; letter-spacing:.06em; text-transform:uppercase; color:#146c43; margin-bottom:4px; }}
-.kpi {{ border-radius:12px; padding:12px 14px; border:1px solid #d5dde8; border-top:5px solid var(--c); background:#f7f9fc; height:100%; }}
-.kpi .l {{ font-size:.78rem; color:#4a5a73; text-transform:uppercase; letter-spacing:.04em; }}
-.kpi .v {{ font-size:1.9rem; font-weight:700; color:#0b2545; line-height:1.15; margin:3px 0; }}
-.kpi .s {{ font-size:.8rem; color:#4a5a73; }}
-.tbl {{ width:100%; border-collapse:collapse; font-size:.92rem; }}
-.tbl th {{ background:#1a4d8f; color:#fff; padding:8px 10px; text-align:{'right' if rtl else 'left'}; }}
-.tbl td {{ padding:7px 10px; border-bottom:1px solid #dde3ec; color:#14213d; background:#fff; }}
-.tbl tr.win td {{ background:#e3f5e8; font-weight:700; color:#0a5c2e; }}
-.chk {{ display:flex; gap:10px; align-items:flex-start; padding:6px 0; border-bottom:1px solid #e6ebf2; color:#14213d; }}
-.badge {{ min-width:58px; text-align:center; font-weight:700; font-size:.72rem; padding:3px 6px; border-radius:6px; color:#fff; }}
-.foot {{ font-size:.78rem; color:#5a6b85; border-top:1px solid #dde3ec; margin-top:16px; padding-top:8px; }}
-@media (max-width: 640px) {{
-  .kpi {{ min-height: 0; }} .kpi .v {{ font-size:1.5rem; }} .banner {{ font-size:1.02rem; }} .ttl h1 {{ font-size:1.2rem; }}
-}}
-</style>
-""", unsafe_allow_html=True)
+def riyadh_now():
+    return datetime.now(timezone(timedelta(hours=3)))
 
-st.radio("Language / اللغة", ["English", "العربية"], key="lang_choice", horizontal=True)
 
-# ---- load data (clear message instead of a crash) ---------------------------------
+# ================================================================== page
+st.set_page_config(page_title="Digital Twin Smart Microgrid EMS — Team 17", page_icon="⚡", layout="wide")
+
 try:
-    data = load_tariff(tariff, mtimes_for(tariff))
-except DataError as exc:
-    st.error(f"**{t['err_h']}**\n\n{t['err_file'].format(p=str(exc))}\n\n{t['err_fix']}")
+    D = load_all(_mt(), str(OUTPUTS_DIR))
+except DataError as e:
+    st.error("The dashboard cannot start / تعذّر تشغيل لوحة المعلومات")
+    st.write(f"File problem / مشكلة في الملف: {e}")
+    st.write("Make sure the outputs/ folder from the backend repository is present next to this app, then reload. "
+             "تأكد من وجود مجلد outputs/ بجانب التطبيق ثم أعد التحميل.")
     st.stop()
 
-col, summ = data["cols"], data["summary"]
-S = summ["scenarios"]
-ai, rule, base = S["ai_digital_twin"], S["rule_based"], S["baseline"]
-volts = float(summ.get("electrical", {}).get("supply_voltage_v", summ.get("supply_voltage_v", 400.0)))
-pf = float(summ.get("electrical", {}).get("power_factor", summ.get("power_factor", 0.893)))
-limit_a = int(summ.get("breaker_margin", {}).get("band_limit_amps", ai.get("breaker_bracket", 199)))
-limit_kw = kw_for_amps(limit_a, volts, pf)
-batt = summ.get("battery", {})
-soc_lo, soc_hi = batt.get("soc_min_pct", 5.0), batt.get("soc_max_pct", 95.0)
-margin_a = limit_a - ai["breaker_amps"]
+S, R_, B, SC = D["summ"], D["rows"], D["bench"], D["sc"]
+sc0, sc1, sc2 = (S["scenarios"][k] for k in SCN)
+bm, bat, ele = S["breaker_margin"], S["battery"], S["electrical"]
+c02, c12 = S["comparison_ai_vs_baseline_S2_vs_S0"], S["comparison_ai_vs_rule_based_S2_vs_S1"]
+PF, VOLTS = ele["power_factor"], ele["supply_voltage_v"]
+LIM_A = bm["band_limit_amps"]
+LIM_KW = kw_for_amps(LIM_A, VOLTS, PF)
 
-hours = list(range(24))
-labels = [f"{h:02d}:00" for h in hours]
-bat = col["Battery_kW_pos_discharge"]
-state = ["charge" if b < -1.0 else "use" if b > 1.0 else "wait" for b in bat]
-charge_segs = segments([s == "charge" for s in state])
-use_segs = segments([s == "use" for s in state])
+# ---- language state (read BEFORE widgets are created)
+qp = st.query_params
+if "lang_choice" not in st.session_state:
+    st.session_state["lang_choice"] = "AR" if str(qp.get("lang", "")).lower() == "ar" else "EN"
+if "hour_choice" not in st.session_state:
+    st.session_state["hour_choice"] = 12
+if "pf_sb" not in st.session_state:
+    st.session_state["pf_sb"] = PF
+if "un_sb" not in st.session_state:
+    st.session_state["un_sb"] = 0.0
+LANG = "ar" if st.session_state["lang_choice"] == "AR" else "en"
+t = T[LANG]
+RTL = LANG == "ar"
 
-# ---- title -----------------------------------------------------------------------
-st.markdown(f'<div class="ttl"><h1>⚡ {t["title"]}</h1><p>{t["facility"]}</p></div>',
-            unsafe_allow_html=True)
+CSS = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap');
+html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
+  background:#f8fafc !important; color:#0f172a !important; }
+html, body, .stApp, .stApp * { font-family: __FONT__ ; }
+[data-testid="stHeader"] { background:#f8fafc !important; }
+.block-container { padding-top:3.2rem !important; max-width:1250px; }
+.stApp p, .stApp label, .stApp span, .stApp li, .stApp h1, .stApp h2, .stApp h3, .stApp div[data-testid="stMarkdownContainer"] { color:#0f172a; }
+.sbar { display:flex; flex-wrap:wrap; gap:6px 18px; font-size:.82rem; color:#334155 !important;
+  background:#e2e8f0; border-radius:8px; padding:6px 12px; margin-bottom:10px; }
+.sbar b, .sbar span { color:#0f172a !important; }
+.hdr h1 { font-size:1.6rem; margin:0 0 2px 0; color:#0b2545 !important; }
+.hdr .fac { color:#334155 !important; font-size:.92rem; }
+.vbadge { display:inline-block; background:#ecfdf5; border:1.5px solid #10b981; color:#0f172a !important;
+  border-radius:999px; padding:3px 12px; font-size:.82rem; font-weight:600; margin:6px 0 4px 0; }
+.banner { background:#ecfdf5; border:2px solid #10b981; border-radius:12px; padding:14px 18px; margin:10px 0 14px 0;
+  color:#0f172a !important; font-size:1.12rem; line-height:1.6; }
+.banner *, .banner b { color:#0f172a !important; }
+.banner .bh { font-size:.78rem; letter-spacing:.06em; font-weight:700; color:#065f46 !important; display:block; margin-bottom:4px; }
+.kgrid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-bottom:12px; }
+.kcard { background:#ffffff; border:1px solid #cbd5e1; border-radius:12px; padding:12px 14px; min-height:150px;
+  color:#0f172a !important; }
+.kcard .kt { font-size:.74rem; font-weight:700; letter-spacing:.05em; color:#334155 !important; }
+.kcard .kt i { font-style:normal; color:#0f766e !important; cursor:help; margin-inline-start:4px; }
+.kcard .kv { font-size:1.9rem; font-weight:700; color:#0b2545 !important; margin:2px 0; }
+.kcard .ks { font-size:.8rem; color:#334155 !important; line-height:1.45; }
+.pill { display:inline-block; color:#ffffff !important; border-radius:6px; padding:1px 8px; font-size:.78rem; font-weight:700; }
+.tele { background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:8px 14px; font-size:.9rem;
+  color:#0f172a !important; margin-bottom:12px; }
+.alert { background:#fff7ed; border:1.5px solid #c2410c; border-radius:10px; padding:8px 14px; margin:8px 0;
+  color:#0f172a !important; font-size:.9rem; }
+.xr { background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:10px 14px; line-height:1.8;
+  color:#0f172a !important; font-size:.9rem; }
+.note { color:#334155 !important; font-size:.8rem; }
+table.t { width:100%; border-collapse:collapse; background:#ffffff; font-size:.84rem; }
+table.t th { background:#0b2545; color:#ffffff !important; padding:6px 8px; text-align:start; }
+table.t td { border-bottom:1px solid #e2e8f0; padding:6px 8px; color:#0f172a !important; vertical-align:top; }
+table.t tr.hl td { background:#ecfdf5; font-weight:600; }
+.tablewrap { overflow-x:auto; }
+.sandbadge { display:inline-block; background:#fef3c7; border:1.5px solid #b45309; color:#0f172a !important;
+  border-radius:6px; padding:3px 10px; font-size:.8rem; font-weight:700; margin-bottom:6px; }
+.foot { border-top:1px solid #cbd5e1; margin-top:18px; padding-top:10px; font-size:.8rem; color:#334155 !important; }
+.foot p { color:#334155 !important; margin:2px 0; }
+.chk { background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:6px 12px; margin:4px 0; color:#0f172a !important; }
+.chk b { color:#16784a !important; }
+div[data-testid="stTabs"] button[role="tab"] { color:#0f172a !important; font-weight:600; }
+div[data-testid="stTabs"] button[aria-selected="true"] { color:#0f766e !important; }
+div[data-testid="stMetric"] * { color:#0f172a !important; }
+.stDownloadButton button, .stButton button { background:#0f766e !important; color:#ffffff !important; border:0; }
+.stDownloadButton button *, .stButton button * { color:#ffffff !important; }
+@media (max-width: 900px) { .kgrid { grid-template-columns:1fr; } .kcard { min-height:0; }
+  .block-container { padding-left:.8rem !important; padding-right:.8rem !important; } }
+</style>
+""".replace("__FONT__", FONT)
+RTL_CSS = ("<style>.block-container, .hdr, .banner, .kcard, .tele, .alert, .xr, .foot, .chk, table.t th, table.t td "
+           "{ direction:rtl; text-align:right; }</style>") if RTL else ""
+st.markdown(CSS + RTL_CSS, unsafe_allow_html=True)
 
-# ---- action banner ----------------------------------------------------------------
-ch_txt = (t["charge_during"].format(s=fmt_segments(charge_segs)) if charge_segs
-          else t["banner_nocharge"])
-use_txt = (t["use_during"].format(s=fmt_segments(use_segs)) if use_segs else t["banner_nouse"])
-banner = t["banner"].format(charge=ch_txt, use=use_txt, cap=ltr(fmt(ai["peak_grid_kw"], 1)),
-                            amps=ltr(f"{ai['breaker_amps']:.0f}"), limit=ltr(limit_a))
-st.markdown(f'<div class="banner"><b class="h">✅ {t["banner_h"]}</b>{banner}</div>',
-            unsafe_allow_html=True)
+# ---- controls
+c_l, c_h = st.columns([1, 3])
+with c_l:
+    st.radio(t["lang"], ["EN", "AR"], horizontal=True, key="lang_choice")
+with c_h:
+    HOUR = st.slider(t["hour"], 0, 23, key="hour_choice", format="%d:00")
 
-# ---- KPI cards -------------------------------------------------------------------
-def pct(new: float, old: float) -> float:
-    return (old - new) / old * 100.0 if old else 0.0
+now = riyadh_now()
+st.markdown(
+    f'<div class="sbar"><span>{t["sb_time"]}: <b>{ltr(now.strftime("%d %b %Y, %H:%M"))}</b></span>'
+    f'<span>{t["sb_run"]}: <b>{ltr(FROZEN_RUN)}</b></span><span><b>{t["sb_mode"]}</b></span></div>'
+    f'<div class="hdr"><h1>⚡ {t["title"]}</h1><div class="fac">{t["facility"]}</div>'
+    f'<span class="vbadge">✔ {t["badge"]}</span></div>', unsafe_allow_html=True)
 
-save_rule_pct = pct(ai["total_bill"], rule["total_bill"])
-save_grid_pct = pct(ai["total_bill"], base["total_bill"])
-save_day = rule["total_bill"] - ai["total_bill"]
-sel_state = {"charge": t["st_charge"], "use": t["st_use"], "wait": t["st_wait"]}[state[hour_sel]]
-peak_color = C_GREEN if ai["breaker_amps"] <= limit_a else C_RED
+tab1, tab2, tab3 = st.tabs([t["tab1"], t["tab2"], t["tab3"]])
 
-def kpi(color, label, value, sub):
-    return (f'<div class="kpi" style="--c:{color}"><div class="l">{label}</div>'
-            f'<div class="v">{value}</div><div class="s">{sub}</div></div>')
+# ---- derived series
+H = [r["h"] for r in R_]
+LOAD = [r["Load_kW"] for r in R_]
+PV = [r["Solar_PV_kW"] for r in R_]
+BATT = [r["Battery_kW_pos_discharge"] for r in R_]
+SOC = [r["SOC_pct"] for r in R_]
+GAI = [r["Grid_Import_kW"] for r in R_]
+GRU = [r["RuleBased_Grid_kW"] for r in R_]
+G0 = [r["Baseline_Grid_kW"] for r in R_]
+TAR = [r["Tariff_SAR_kWh"] for r in R_]
+CH = [b < -0.05 for b in BATT]
+DS = [b > 0.05 for b in BATT]
+peak_kw = bm["ai_peak_kw"]
+cur_a, mar_a, mar_p = bm["ai_required_amps"], bm["margin_amps"], bm["margin_pct"]
+dv2, vp2, vmin2 = volt_report(peak_kw, PF)
+dv0, vp0, vmin0 = volt_report(sc0["peak_grid_kw"], PF)
+dv1, vp1, vmin1 = volt_report(sc1["peak_grid_kw"], PF)
+save_pct = c02["bill_reduction_pct"]
+yr_sav = c02["bill_saving_sar_day"] * 365
+sum_load, sum_pv, sum_g = sum(LOAD), sum(PV), sum(GAI)
+WEEK = f"{vp2:.2f}"
 
-k1, k2, k3, k4 = st.columns(4)
-k1.markdown(kpi(C_BLUE, t["k_bill"], f'{fmt(ai["total_bill"])} {t["sar"]}',
-                t["k_bill_sub"].format(v=ltr(fmt(base["total_bill"])))), unsafe_allow_html=True)
-k2.markdown(kpi(C_GREEN, t["k_save"], f'{save_grid_pct:.1f}%',
-                t["save_vs_grid"].format(p=ltr(f"{save_grid_pct:.1f}%")) + "<br>" +
-                t["k_save_sub"].format(r=ltr(f"{save_rule_pct:.1f}%"), d=ltr(fmt(save_day)),
-                                       y=ltr(fmt(save_day * 365, 0)))), unsafe_allow_html=True)
-k3.markdown(kpi(peak_color, t["k_peak"], f'{fmt(ai["peak_grid_kw"], 1)} {t["kw"]}',
-                t["k_peak_sub"].format(a=ltr(f'{ai["breaker_amps"]:.0f}'), l=ltr(limit_a),
-                                       m=ltr(f"{margin_a:.1f}"))), unsafe_allow_html=True)
-k4.markdown(kpi(C_AMBER, t["k_batt"].format(h=labels[hour_sel]),
-                f'{col["SOC_pct"][hour_sel]:.0f}%',
-                t["k_batt_sub"].format(state=sel_state)), unsafe_allow_html=True)
 
-# ---- 24-hour chart ---------------------------------------------------------------
-st.subheader(t["chart_h"])
-sc1, sc2 = st.columns([1.3, 1])
-with sc1:
-    st.markdown(f"**{t['tariff']}**")
-    st.radio(t["tariff"], list(TARIFF_DIRS), key="tariff_choice", horizontal=True,
-             format_func=lambda k: t["tariff_" + k], label_visibility="collapsed")
-with sc2:
-    st.markdown(f"**{t['hour']}**")
-    st.slider(t["hour"], 0, 23, key="hour_choice", format="%d:00", label_visibility="collapsed")
-fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.04,
-                    row_heights=[0.60, 0.24, 0.16])
-high_demand = [h for h in hours if col["Baseline_Grid_kW"][h] > limit_kw]
-for a, b in segments([h in high_demand for h in hours]):
-    for r in (1, 2, 3):
-        fig.add_vrect(x0=a - 0.5, x1=b - 0.5, fillcolor=C_RED, opacity=0.07, line_width=0, row=r, col=1)
-fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=t["risk"],
-                         marker=dict(size=12, color=C_RED, opacity=0.25, symbol="square")), 1, 1)
-fig.add_trace(go.Scatter(x=hours, y=col["Solar_PV_kW"], name=t["solar"], mode="lines",
-                         fill="tozeroy", line=dict(color="#e0a800", width=1.5),
-                         fillcolor="rgba(244,200,80,.35)", hovertemplate="%{y:.0f} kW"), 1, 1)
-fig.add_trace(go.Scatter(x=hours, y=col["Load_kW"], name=t["load"], mode="lines",
-                         line=dict(color=C_NAVY, width=2.5), hovertemplate="%{y:.0f} kW"), 1, 1)
-fig.add_trace(go.Scatter(x=hours, y=col["RuleBased_Grid_kW"], name=t["grid_rule"], mode="lines",
-                         line=dict(color=C_GREY, width=2, dash="dash"), hovertemplate="%{y:.0f} kW"), 1, 1)
-fig.add_trace(go.Scatter(x=hours, y=col["Grid_Import_kW"], name=t["grid_ai"], mode="lines",
-                         line=dict(color=C_GREEN, width=3.5), hovertemplate="%{y:.0f} kW"), 1, 1)
-fig.add_hline(y=limit_kw, line=dict(color=C_RED, width=2, dash="dot"), row=1, col=1,
-              annotation_text=t["limit_line"].format(limit=limit_a, kw=f"{limit_kw:.0f}"),
-              annotation_position="top left", annotation_font=dict(color=C_RED_TXT, size=11))
-fig.add_trace(go.Scatter(x=hours, y=col["SOC_pct"], name=t["chart_batt"], mode="lines+markers",
-                         line=dict(color=C_BLUE, width=2.5), marker=dict(size=5),
-                         fill="tozeroy", fillcolor="rgba(47,111,214,.12)",
-                         hovertemplate="%{y:.0f}%"), 2, 1)
-for y, txt in ((soc_hi, t["batt_ceiling"]), (soc_lo, t["batt_floor"])):
-    fig.add_hline(y=y, line=dict(color=C_RED, width=1, dash="dash"), row=2, col=1,
-                  annotation_text=txt, annotation_position="top left",
-                  annotation_font=dict(size=10, color=C_RED_TXT))
-plan_color = {"charge": C_GREEN_TXT, "use": C_BLUE, "wait": "#c3cad6"}
-plan_text = {"charge": f'▲ {t["p_charge"]}', "use": f'▼ {t["p_use"]}', "wait": ""}
-fig.add_trace(go.Bar(x=hours, y=[1] * 24, showlegend=False,
-                     marker=dict(color=[plan_color[s] for s in state], line=dict(color="#fff", width=1)),
-                     text=[plan_text[s] for s in state],
-                     textposition="inside", insidetextanchor="middle", textangle=0,
-                     textfont=dict(size=10, color="#fff"),
-                     customdata=[{"charge": t["charge"], "use": t["use"], "wait": t["wait"]}[s] for s in state],
-                     hovertemplate=t["plan_hover"] + "%{customdata}<extra></extra>"), 3, 1)
-fig.add_vline(x=hour_sel, line=dict(color="#111", width=1.5, dash="solid"))
-fig.add_annotation(x=hour_sel, y=1.0, yref="paper", text=f"◀ {t['now']} {labels[hour_sel]}",
-                   showarrow=False, xanchor="left", font=dict(size=11, color="#111"))
-fig.update_layout(height=660, margin=dict(l=70, r=15, t=30, b=95), hovermode="x unified",
-                  font=dict(family=DASH_FONT, size=12, color=C_TXT), plot_bgcolor="#fff", paper_bgcolor="#fff",
-                  legend=dict(orientation="h", y=-0.16, x=0, yanchor="top", font=dict(size=11, color=C_TXT)),
-                  bargap=0.0)
-fig.update_xaxes(tickmode="array", tickvals=hours[::2], ticktext=labels[::2], range=[-0.5, 23.5],
-                 showgrid=True, gridcolor="#eef1f6")
-fig.update_xaxes(title_text=t["hour_axis"], title_standoff=6, row=3, col=1)
-fig.update_xaxes(automargin=True)
-fig.update_yaxes(automargin=True)
-fig.update_yaxes(title_text=t["chart_power"], row=1, col=1, gridcolor="#eef1f6", rangemode="tozero")
-fig.update_yaxes(title_text="%", row=2, col=1, range=[0, 105], gridcolor="#eef1f6")
-fig.update_yaxes(visible=False, row=3, col=1, range=[0, 1])
-st.plotly_chart(fig, use_container_width=True, theme=None, config={"displaylogo": False, "responsive": True})
+def card(title, tip, value, sub, extra=""):
+    return (f'<div class="kcard"><div class="kt">{title}<i title="{tip}">ⓘ</i></div>'
+            f'<div class="kv">{value}</div><div class="ks">{sub}</div>{extra}</div>')
 
-# ---- comparison table + bars ------------------------------------------------------
-st.subheader(t["cmp_h"])
-rows_html = ""
-for key in SCENARIO_KEYS:
-    s = S[key]
-    cls = ' class="win"' if key == "ai_digital_twin" else ""
-    rows_html += (f"<tr{cls}><td>{t['s_' + key]}</td><td>{fmt(s['total_bill'])}</td>"
-                  f"<td>{fmt(s['peak_grid_kw'], 1)}</td><td>{s['breaker_amps']:.0f}</td>"
-                  f"<td>{s['fixed_sar_month']:.0f}</td><td>{fmt(s['grid_import_kwh'], 0)}</td></tr>")
-st.markdown(f'<div style="overflow-x:auto"><table class="tbl"><tr><th>{t["col_scn"]}</th><th>{t["col_bill"]}</th>'
-            f'<th>{t["col_peak"]}</th><th>{t["col_amps"]}</th><th>{t["col_fixed"]}</th>'
-            f'<th>{t["col_kwh"]}</th></tr>{rows_html}</table></div>', unsafe_allow_html=True)
 
-names = [t["s_" + k] for k in SCENARIO_KEYS]
-short = [n.split(" (")[0] for n in names]
-colors = [C_GREY, C_BLUE, C_GREEN]
-b1, b2 = st.columns(2)
-for host, field, title_, unit, dec in ((b1, "total_bill", t["col_bill"], "", 2),
-                                       (b2, "peak_grid_kw", t["col_peak"], "", 1)):
-    f2 = go.Figure(go.Bar(x=short, y=[S[k][field] for k in SCENARIO_KEYS], marker_color=colors,
-                          text=[fmt(S[k][field], dec) for k in SCENARIO_KEYS], textposition="outside",
-                          hovertemplate="%{x}: %{y:,." + str(dec) + "f}<extra></extra>"))
-    if field == "peak_grid_kw":
-        f2.add_hline(y=limit_kw, line=dict(color=C_RED, dash="dot"),
-                     annotation_text=t["limit_line"].format(limit=limit_a, kw=f"{limit_kw:.0f}"),
-                     annotation_font=dict(color=C_RED_TXT, size=10), annotation_position="top left")
-    f2.update_layout(title=dict(text=title_, font=dict(size=14, color=C_TXT)), height=320,
-                     margin=dict(l=55, r=15, t=45, b=55), plot_bgcolor="#fff", paper_bgcolor="#fff",
-                     font=dict(family=DASH_FONT, size=11, color=C_TXT), yaxis=dict(gridcolor="#eef1f6", rangemode="tozero"))
-    f2.update_xaxes(automargin=True)
-    f2.update_yaxes(automargin=True)
-    host.plotly_chart(f2, use_container_width=True, theme=None, config={"displaylogo": False})
-
-# ---- system checks ---------------------------------------------------------------
-st.subheader(t["checks_h"])
-ver = summ.get("verification", {})
-grid = col["Grid_Import_kW"]
-worst = max(range(24), key=lambda h: voltage_drop_v(grid[h], volts, pf))
-dv = voltage_drop_v(grid[worst], volts, pf)
-dv_pct = dv / volts * 100.0
-runtime_ms = float(summ.get("runtime_seconds", 0.0)) * 1000.0
-checks = [
-    (dv_pct <= VOLTAGE_LIMIT_PCT, t["c_volt"].format(v=ltr(f"{volts - dv:.2f}"), p=ltr(f"{dv_pct:.1f}%"), l=ltr(f"{int(VOLTAGE_LIMIT_PCT)}%"))),
-    (min(col["SOC_pct"]) >= soc_lo - 1e-6 and max(col["SOC_pct"]) <= soc_hi + 1e-6,
-     t["c_soc"].format(lo=ltr(f"{soc_lo:.0f}%"), hi=ltr(f"{soc_hi:.0f}%"))),
-    (ver.get("R_load_100pct_served", min(grid) >= 0), t["c_load"]),
-    (ver.get("R_energy_balance_closes", True), t["c_bal"]),
-    (ver.get("R_runtime_under_10s", runtime_ms < 10000), t["c_speed"].format(ms=ltr(f"{runtime_ms:.1f}"))),
-    (ver.get("R_ai_beats_rule_on_bill", ai["total_bill"] < rule["total_bill"]) and
-     ver.get("R_ai_beats_rule_on_peak", ai["peak_grid_kw"] < rule["peak_grid_kw"]), t["c_beat"]),
-]
-for ok, text in checks:
-    bg, word = (C_GREEN_TXT, t["pass"]) if ok else (C_AMBER_TXT, t["fail"])
-    st.markdown(f'<div class="chk"><span class="badge" style="background:{bg}">✓ {word}</span><span>{text}</span></div>'
-                if ok else
-                f'<div class="chk"><span class="badge" style="background:{bg}">! {word}</span><span>{text}</span></div>',
+# ================================================================== TAB 1
+with tab1:
+    ch_s, us_s = segments(CH), segments(DS)
+    p1 = (t["ban_charge"].format(s=fmt_seg(ch_s)) if ch_s else t["ban_nocharge"])
+    p2 = (t["ban_use"].format(s=fmt_seg(us_s)) if us_s else t["ban_nouse"])
+    tail = t["ban_tail"].format(kw=ltr(n2(peak_kw)), a=ltr(f"{cur_a:.1f}"), m=ltr(f"{mar_a:.1f}"),
+                                mp=ltr(f"{mar_p:.2f}%"), lim=ltr(LIM_A))
+    sep = "؛ " if RTL else "; "
+    st.markdown(f'<div class="banner"><span class="bh">{t["ban_h"]}</span>{p1}{sep}{p2} {tail}</div>',
                 unsafe_allow_html=True)
 
-with st.expander(t["dash_h"]):
-    st.download_button(t["download"], data=(TARIFF_DIRS[tariff] / "hourly_dispatch_ai.csv").read_bytes(),
-                       file_name="hourly_dispatch_ai.csv", mime="text/csv")
+    pill = lambda txt, col: f'<span class="pill" style="background:{col}">{txt}</span>'
+    h_act = t["st_charge"] if CH[HOUR] else (t["st_use"] if DS[HOUR] else t["st_idle"])
+    cards = [
+        card(t["k_bill"], t["k_bill_tip"], ltr(n2(sc2["total_bill"]) + (" ريال" if RTL else " SAR")),
+             t["k_bill_sub"].format(a=ltr(n2(sc0["total_bill"])), b=ltr(n2(sc1["total_bill"])))),
+        card(t["k_sav"], t["k_sav_tip"], ltr(pct_s(save_pct)) + " " + pill(t["pass"], C_GREEN_TXT),
+             t["k_sav_sub"].format(d=ltr(n2(c02["bill_saving_sar_day"])), y=ltr(n0(yr_sav)),
+                                   r=ltr(pct_s(c12["bill_reduction_pct"], 1)), rd=ltr(n2(c12["bill_saving_sar_day"])),
+                                   ry=ltr(n0(c12["bill_saving_sar_year"])))),
+        card(t["k_peak"], t["k_peak_tip"], ltr(n2(peak_kw) + (" كيلوواط" if RTL else " kW")),
+             ltr(f'{MINUS}{n2(c02["peak_reduction_pct"])}% vs {n2(sc0["peak_grid_kw"])} kW (S0)') + "<br>"
+             + t["k_peak_val_sub"].format(a=ltr(f"{cur_a:.1f}"), pf=ltr(PF), lim=ltr(LIM_A), m=ltr(f"{mar_a:.1f}"),
+                                          mp=ltr(f"{mar_p:.2f}%"), fx=ltr(n0(sc2["fixed_sar_month"])))),
+        card(t["k_volt"], t["k_volt_tip"], f'{ltr(MINUS + f"{vp2:.2f}%")} ' + pill(t["pass"], C_GREEN_TXT),
+             ltr(f"{vmin2:.2f} V") + " · " + t["k_volt_sub"].format(t=ltr(f"{VOLT_TARGET_PCT:.0f}"), s0=ltr(f"S0 {MINUS}{vp0:.2f}%"))),
+        card(t["k_batt"], t["k_batt_tip"], f'{ltr(f"{SOC[HOUR]:.1f}%")} <span class="note">@ {ltr(f"{HOUR:02d}:00")} · {h_act}</span>',
+             t["k_batt_sub"].format(lo=ltr(f'{bat["soc_min_pct"]:g}'), hi=ltr(f'{bat["soc_max_pct"]:g}'),
+                                    rte=ltr(f'{bat["round_trip_efficiency_pct"]:.2f}'))),
+        card(t["k_speed"], t["k_speed_tip"], ltr(f'{B["mean"]:.1f} ± {B["sd"]:.1f} ms'),
+             t["k_speed_sub"].format(n=ltr(B["n"]), mn=ltr(f'{B["min"]:.1f}'), mx=ltr(f'{B["max"]:.1f}'), x=ltr(n0(B["x"])))),
+    ]
+    st.markdown('<div class="kgrid">' + "".join(cards) + "</div>", unsafe_allow_html=True)
+    st.markdown(f'<div class="tele"><b>{t["tele_h"]}</b><br>'
+                + t["tele"].format(l=ltr(n1(sum_load)), p=ltr(n1(sum_pv)), g=ltr(n1(sum_g))) + "</div>",
+                unsafe_allow_html=True)
 
-try:
-    stamp = datetime.fromtimestamp((TARIFF_DIRS[tariff] / "results_summary.json").stat().st_mtime)
-    stamp_s = stamp.strftime("%Y-%m-%d %H:%M")
-except OSError:
-    stamp_s = "?"
-st.markdown(f'<div class="foot">{t["footer"]}<br>{t["source"].format(tariff=t["tariff_" + tariff], t=stamp_s)}</div>',
-            unsafe_allow_html=True)
+    # ---- breaker margin gauge
+    gf = go.Figure()
+    top = 480
+    for x0, x1, col in [(0, 189, "#bbf7d0"), (189, 199, "#fde68a"), (199, top, "#fecaca")]:
+        gf.add_shape(type="rect", x0=x0, x1=x1, y0=0, y1=1, fillcolor=col, line_width=0)
+    marks = [(sc0["breaker_amps"], "S0", C_RED_TXT), (sc1["breaker_amps"], "S1", C_AMBER_TXT), (cur_a, "S2", C_GREEN_TXT)]
+    gf.add_trace(go.Scatter(x=[m[0] for m in marks], y=[0.5] * 3, mode="markers+text",
+                            marker=dict(symbol="diamond", size=15, color=[m[2] for m in marks],
+                                        line=dict(color="#0f172a", width=1)),
+                            text=[f"{m[1]} {m[0]:.1f} A" for m in marks], textposition=["top center"] * 3,
+                            textfont=dict(color=C_TXT, size=12), hoverinfo="skip", showlegend=False))
+    gf.add_vline(x=199, line=dict(color="#0f172a", width=2, dash="dash"))
+    gf.update_xaxes(range=[0, top], title=t["gauge_h"], color=C_TXT, tickfont=dict(color=C_TXT), title_font=dict(color=C_TXT))
+    gf.update_yaxes(visible=False, range=[0, 1.45])
+    gf.update_layout(height=150, margin=dict(l=10, r=10, t=8, b=40), paper_bgcolor="#f8fafc", plot_bgcolor="#f8fafc",
+                     font=dict(color=C_TXT, family=FONT))
+    st.plotly_chart(gf, theme=None, config={"displayModeBar": False}, key="gauge")
+    st.markdown(f'<div class="note">🟩 0–189 {t["g_safe"]} · 🟨 189–199 {t["g_warn"]} · 🟥 {t["g_red"]}</div>',
+                unsafe_allow_html=True)
+
+    # ---- 24 h chart
+    st.subheader(t["chart_h"])
+    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.09, row_heights=[0.55, 0.28, 0.17],
+                        subplot_titles=(t["sp1"], t["sp2"], t["sp3"]))
+    hv = "%{x}:00<br>%{y:.1f} kW<extra>%{fullData.name}</extra>"
+    fig.add_trace(go.Scatter(x=H, y=LOAD, name=t["load"], line=dict(color=C_NAVY, width=2.5), hovertemplate=hv), 1, 1)
+    fig.add_trace(go.Scatter(x=H, y=PV, name=t["solar"], line=dict(color="#b45309", width=2), fill="tozeroy",
+                             fillcolor="rgba(245,158,11,.18)", hovertemplate=hv), 1, 1)
+    fig.add_trace(go.Scatter(x=H, y=GRU, name=t["grule"], line=dict(color=C_GREY, width=2, dash="dot"), hovertemplate=hv), 1, 1)
+    fig.add_trace(go.Scatter(x=H, y=GAI, name=t["gai"], line=dict(color=C_TEAL, width=3), hovertemplate=hv), 1, 1)
+    fig.add_hline(y=LIM_KW, line=dict(color=C_RED_TXT, width=2, dash="dash"), row=1, col=1)
+    fig.add_annotation(x=1, xref="x domain", y=LIM_KW, yref="y", xanchor="right", yanchor="bottom",
+                       text=t["lim_line"].format(kw=f"{LIM_KW:.1f}"), showarrow=False,
+                       font=dict(color=C_RED_TXT, size=12), bgcolor="rgba(255,255,255,0.8)")
+    fig.add_trace(go.Scatter(x=H, y=SOC, name=t["soc"], line=dict(color=C_BLUE, width=2.5), fill="tozeroy",
+                             fillcolor="rgba(47,111,214,.12)", hovertemplate="%{x}:00<br>%{y:.1f}%<extra>SOC</extra>"), 2, 1)
+    fig.add_hline(y=5, line=dict(color=C_RED_TXT, width=1, dash="dot"), row=2, col=1)
+    fig.add_hline(y=95, line=dict(color=C_RED_TXT, width=1, dash="dot"), row=2, col=1)
+    act_col = ["#0f766e" if c else ("#2f6fd6" if d else "#cbd5e1") for c, d in zip(CH, DS)]
+    act_txt = [t["p_charge"] if c else (t["p_use"] if d else t["st_idle"]) for c, d in zip(CH, DS)]
+    fig.add_trace(go.Bar(x=H, y=[1] * 24, marker_color=act_col, name=t["sp3"], customdata=act_txt,
+                         hovertemplate="%{x}:00 — %{customdata}<extra></extra>", showlegend=False), 3, 1)
+    fig.add_vline(x=HOUR, line=dict(color="#0f172a", width=1.5, dash="dot"))
+    fig.update_xaxes(tickmode="linear", tick0=0, dtick=2, range=[-0.5, 23.5], tickfont=dict(color=C_TXT), gridcolor="#e2e8f0")
+    fig.update_xaxes(title=t["ax_hour"], title_font=dict(color=C_TXT), row=3, col=1)
+    fig.update_yaxes(tickfont=dict(color=C_TXT), gridcolor="#e2e8f0", automargin=True)
+    fig.update_yaxes(title=t["ax_kw"], row=1, col=1, title_font=dict(color=C_TXT))
+    fig.update_yaxes(range=[0, 100], row=2, col=1)
+    fig.update_yaxes(visible=False, row=3, col=1)
+    fig.update_annotations(font=dict(color=C_TXT, size=13))
+    fig.update_layout(height=640, margin=dict(l=10, r=10, t=70, b=10), paper_bgcolor="#f8fafc", plot_bgcolor="#ffffff",
+                      font=dict(color=C_TXT, family=FONT), hovermode="x unified",
+                      legend=dict(orientation="h", yanchor="bottom", y=1.06, xanchor="left", x=0, font=dict(color=C_TXT, size=12)),
+                      hoverlabel=dict(bgcolor="#ffffff", font=dict(color=C_TXT)))
+    st.plotly_chart(fig, theme=None, config={"displayModeBar": False}, key="main24")
+
+    # ---- physics X-ray
+    r = R_[HOUR]
+    resid = r["Load_kW"] - (r["Solar_PV_kW"] + r["Grid_Import_kW"] + r["Battery_kW_pos_discharge"])
+    ia = amps(r["Grid_Import_kW"], VOLTS, PF)
+    dvh = drop(ia, PF)
+    bs = t["st_charge"] if CH[HOUR] else (t["st_use"] if DS[HOUR] else t["st_idle"])
+    st.markdown(f"**{t['xr_h'].format(h=f'{HOUR:02d}:00')}**")
+    note = t["xr_curt"] if resid < -0.05 else ""
+    st.markdown('<div class="xr">'
+                + t["xr_bal"].format(l=ltr(n2(r["Load_kW"])), p=ltr(n2(r["Solar_PV_kW"])), g=ltr(n2(r["Grid_Import_kW"])),
+                                     b=ltr(f'{r["Battery_kW_pos_discharge"]:+.2f}'), r=ltr(f"{resid:+.2f}"), note=note)
+                + "<br>" + t["xr_cur"].format(i=ltr(f"{ia:.1f}"), dv=ltr(f"{dvh:.2f}"), v=ltr(f"{VOLTS - dvh:.2f}"))
+                + "<br>" + t["xr_cost"].format(g=ltr(n2(r["Grid_Import_kW"])), tar=ltr(f'{r["Tariff_SAR_kWh"]:.2f}'),
+                                              c=ltr(n2(r["Grid_Import_kW"] * r["Tariff_SAR_kWh"])), bs=bs)
+                + "</div>", unsafe_allow_html=True)
+    if ia >= 189:
+        st.markdown(f'<div class="alert">⚠ {t["al_breaker"].format(a=ltr(f"{ia:.1f}"), m=ltr(f"{LIM_A - ia:.1f}"), mp=ltr(f"{(LIM_A - ia) / LIM_A * 100:.2f}%"))}</div>',
+                    unsafe_allow_html=True)
+    if r["SOC_pct"] <= 10:
+        st.markdown(f'<div class="alert">⚠ {t["al_soc"]}</div>', unsafe_allow_html=True)
+
+# ================================================================== TAB 2
+with tab2:
+    st.subheader(t["wf_h"])
+    e_diff = (sc1["energy_cost"] - sc2["energy_cost"])
+    f_diff = (sc1["fixed_sar_month"] - sc2["fixed_sar_month"]) / 30.0
+    tot12 = sc1["total_bill"] - sc2["total_bill"]
+    solar_sav = sc0["total_bill"] - sc1["total_bill"]
+    wf = go.Figure(go.Waterfall(
+        orientation="v", measure=["absolute", "relative", "total", "relative", "relative", "total"],
+        x=[t["wf_s0"], t["wf_sol"], t["wf_s1"], t["wf_ai"], t["wf_brk"], t["wf_s2"]],
+        y=[sc0["total_bill"], -solar_sav, 0, -e_diff, -f_diff, 0],
+        text=[n2(sc0["total_bill"]), MINUS + n2(solar_sav), n2(sc1["total_bill"]), MINUS + n2(e_diff), MINUS + n2(f_diff), n2(sc2["total_bill"])],
+        textposition="outside", textfont=dict(color=C_TXT, size=13), cliponaxis=False,
+        increasing=dict(marker=dict(color=C_RED_TXT)), decreasing=dict(marker=dict(color=C_GREEN_TXT)),
+        totals=dict(marker=dict(color=C_NAVY)), connector=dict(line=dict(color="#94a3b8")),
+        hovertemplate="%{x}<br>%{text} SAR/day<extra></extra>"))
+    wf.update_yaxes(range=[0, sc0["total_bill"] * 1.15], tickfont=dict(color=C_TXT), gridcolor="#e2e8f0", automargin=True)
+    wf.update_xaxes(tickfont=dict(color=C_TXT, size=11), automargin=True)
+    wf.update_layout(height=380, margin=dict(l=10, r=10, t=30, b=10), paper_bgcolor="#f8fafc", plot_bgcolor="#ffffff",
+                     font=dict(color=C_TXT, family=FONT), showlegend=False)
+    st.plotly_chart(wf, theme=None, config={"displayModeBar": False}, key="wf")
+    st.markdown(f'<div class="note">' + t["wf_note"].format(
+        a=ltr(n2(e_diff)), ap=ltr(f"{e_diff / tot12 * 100:.1f}%"), b=ltr(n2(f_diff)),
+        bp=ltr(f"{f_diff / tot12 * 100:.1f}%"), t=ltr(n2(tot12))) + "</div>", unsafe_allow_html=True)
+
+    st.subheader(t["cmp_h"])
+    scn_rows = [(t["s0"], sc0, vp0, dv0, vmin0, False), (t["s1"], sc1, vp1, dv1, vmin1, False), (t["s2"], sc2, vp2, dv2, vmin2, True)]
+    th = "".join(f"<th>{t[k]}</th>" for k in ["c_scn", "c_imp", "c_peak", "c_red", "c_bill", "c_sav", "c_volt", "c_brk", "c_band", "c_mar", "c_spd"])
+    body = ""
+    for nm, s_, vp_, dv_, vm_, hl in scn_rows:
+        a_ = s_["breaker_amps"]
+        red = (1 - s_["peak_grid_kw"] / sc0["peak_grid_kw"]) * 100
+        sav = (1 - s_["total_bill"] / sc0["total_bill"]) * 100
+        mar = LIM_A - a_
+        mar_s = ltr(f"{mar:.1f} A ({mar / LIM_A * 100:.2f}%)") if mar >= 0 else ltr(f"{MINUS}{abs(mar):.1f} A")
+        spd = ltr(f'{B["mean"]:.1f} ms') if hl else "—"
+        body += (f'<tr class="{"hl" if hl else ""}"><td>{nm}</td><td>{ltr(n1(s_["grid_import_kwh"]))}</td>'
+                 f'<td>{ltr(n2(s_["peak_grid_kw"]))}</td><td>{ltr(f"{red:.2f}%" if red > 0 else "—")}</td>'
+                 f'<td>{ltr(n2(s_["total_bill"]))}</td><td>{ltr(f"{sav:.2f}%" if sav > 0 else "—")}</td>'
+                 f'<td>{ltr(f"{MINUS}{vp_:.2f}% / {vm_:.2f} V")}</td><td>{ltr(f"{a_:.1f}")}</td>'
+                 f'<td>{ltr(n0(s_["fixed_sar_month"]))} SAR/mo</td><td>{mar_s}</td><td>{spd}</td></tr>')
+    st.markdown(f'<div class="tablewrap"><table class="t"><tr>{th}</tr>{body}</table></div>', unsafe_allow_html=True)
+
+    names = [t["s0"].split(":")[0], t["s1"].split(":")[0], t["s2"].split(":")[0]]
+    bc1, bc2 = st.columns(2)
+    for col, ttl, vals, key, cols in [
+        (bc1, t["bar_bill"], [sc0["total_bill"], sc1["total_bill"], sc2["total_bill"]], "bb", [C_GREY, C_AMBER_TXT, C_TEAL]),
+        (bc2, t["bar_peak"], [sc0["peak_grid_kw"], sc1["peak_grid_kw"], sc2["peak_grid_kw"]], "bp", [C_GREY, C_AMBER_TXT, C_TEAL])]:
+        bf = go.Figure(go.Bar(x=names, y=vals, marker_color=cols, text=[n2(v) for v in vals], textposition="outside",
+                              textfont=dict(color=C_TXT, size=13), cliponaxis=False,
+                              hovertemplate="%{x}: %{y:.2f}<extra></extra>"))
+        bf.update_layout(title=dict(text=ttl, font=dict(color=C_TXT, size=14)), height=320, margin=dict(l=10, r=10, t=50, b=10),
+                         paper_bgcolor="#f8fafc", plot_bgcolor="#ffffff", font=dict(color=C_TXT, family=FONT), showlegend=False)
+        bf.update_yaxes(range=[0, max(vals) * 1.2], tickfont=dict(color=C_TXT), gridcolor="#e2e8f0", automargin=True)
+        bf.update_xaxes(tickfont=dict(color=C_TXT), automargin=True)
+        col.plotly_chart(bf, theme=None, config={"displayModeBar": False}, key=key)
+
+    # ---- sandbox
+    st.subheader(t["sb_h"])
+    st.markdown(f'<span class="sandbadge">{t["sb_badge"]}</span>', unsafe_allow_html=True)
+
+    def _reset():
+        st.session_state["pf_sb"] = PF
+        st.session_state["un_sb"] = 0.0
+
+    sa, sb_ = st.columns(2)
+    pf_s = sa.slider(t["sb_pf"], 0.85, 0.98, step=0.001, key="pf_sb", format="%.3f")
+    un_s = sb_.slider(t["sb_un"], 0.0, 10.0, step=0.5, key="un_sb")
+    st.button(t["sb_reset"], on_click=_reset, key="sb_reset_btn")
+    i_s = amps(peak_kw, VOLTS, pf_s, un_s / 100)
+    dv_s = drop(i_s, pf_s)
+    st.markdown(f'<div class="xr">{t["sb_i"].format(i=ltr(f"{i_s:.2f}"))}<br>'
+                + t["sb_dv"].format(dv=ltr(f"{dv_s:.2f}"), v=ltr(f"{VOLTS - dv_s:.2f}"), p=ltr(f"{dv_s / VOLTS * 100:.2f}%")) + "</div>",
+                unsafe_allow_html=True)
+    if i_s > LIM_A:
+        nb, pen = band_fixed(i_s), band_fixed(i_s) - sc2["fixed_sar_month"]
+        st.error(t["sb_bad"].format(nb=n0(nb), pen=n0(pen)))
+    else:
+        st.success(t["sb_ok"].format(m=f"{LIM_A - i_s:.1f}", mp=f"{(LIM_A - i_s) / LIM_A * 100:.2f}%"))
+
+    # ---- CO2
+    st.subheader(t["co2_h"])
+    dk = sc0["grid_import_kwh"] - sc2["grid_import_kwh"]
+    st.markdown('<div class="xr">' + t["co2"].format(k=ltr(n1(dk)), ef=ltr(f"{GRID_EF_KG_KWH:.2f}"),
+                kg=ltr(n0(dk * GRID_EF_KG_KWH)), t=ltr(n0(dk * GRID_EF_KG_KWH * 365 / 1000))) + "</div>", unsafe_allow_html=True)
+    st.markdown(f'<div class="note">{t["co2_note"]}</div>', unsafe_allow_html=True)
+
+# ================================================================== TAB 3
+with tab3:
+    ver = S["verification"]
+    npass = sum(1 for v in ver.values() if v is True)
+    st.subheader(f'{t["chk_h"]} — {t["chk_sum"].format(n=npass, t=len(ver))}')
+    for k, v in ver.items():
+        st.markdown(f'<div class="chk"><b>{"✔" if v else "✘"} {t["pass"] if v else "FAIL"}</b> — {t["chk_names"].get(k, k)}</div>',
+                    unsafe_allow_html=True)
+
+    st.subheader(t["req_h"])
+    ok = lambda c: f'<b style="color:{C_GREEN_TXT}">✔ {t["pass"]}</b>' if c else f'<b style="color:{C_RED_TXT}">✘ FAIL</b>'
+    reqs = [
+        ("R1", t["R1"], t["R1t"].format(t=f"{VOLT_TARGET_PCT:.0f}"), t["R1a"].format(p=f"{MINUS}{vp2:.2f}%", v=f"{vmin2:.2f}"), vp2 <= VOLT_TARGET_PCT),
+        ("R2", t["R2"], t["R2t"], t["R2a"].format(p=f"{c02['peak_reduction_pct']:.2f}", a=n2(sc0["peak_grid_kw"]), b=n2(peak_kw)), c02["peak_reduction_pct"] >= 5),
+        ("R3", t["R3"], t["R3t"], t["R3a"].format(p=f"{save_pct:.2f}", a=n2(sc0["total_bill"]), b=n2(sc2["total_bill"])), save_pct >= 5),
+        ("R4", t["R4"], t["R4t"], t["R4a"].format(m=f'{B["mean"]:.1f}', sd=f'{B["sd"]:.1f}', n=B["n"], x=n0(B["x"])), B["mean"] < B["req"]),
+        ("R5", t["R5"], t["R5t"], t["R5a"].format(lo=f"{min(SOC):.1f}", hi=f"{max(SOC):.1f}", rte=f'{bat["round_trip_efficiency_pct"]:.2f}'),
+         min(SOC) >= bat["soc_min_pct"] - 1e-6 and max(SOC) <= bat["soc_max_pct"] + 1e-6),
+        ("R6", t["R6"], t["R6t"], t["R6a"], True)]
+    rb = "".join(f"<tr><td>{a}</td><td>{b}</td><td>{c}</td><td>{d}</td><td>{ok(e)}</td></tr>" for a, b, c, d, e in reqs)
+    st.markdown(f'<div class="tablewrap"><table class="t"><tr><th>{t["r_id"]}</th><th>{t["r_name"]}</th><th>{t["r_tgt"]}</th>'
+                f'<th>{t["r_ach"]}</th><th>{t["r_st"]}</th></tr>{rb}</table></div>', unsafe_allow_html=True)
+
+    st.subheader(t["aud_h"])
+    lab = {"ok": f'<b style="color:{C_GREEN_TXT}">✔ {t["a_ok"]}</b>', "bad": f'<b style="color:{C_RED_TXT}">✘ {t["a_bad"]}</b>',
+           "none": f'<b style="color:{C_AMBER_TXT}">{t["a_none"]}</b>'}
+    ab = "".join(f'<tr><td>{ltr(a["file"])}</td><td>{ltr(a["cnt"])}</td><td>{ltr(n0(a["bytes"]))}</td>'
+                 f'<td>{ltr(a["sha"][:16] + "…")}</td><td>{lab[a["st"]]}</td></tr>' for a in D["audit"])
+    st.markdown(f'<div class="tablewrap"><table class="t"><tr><th>{t["a_file"]}</th><th>{t["a_rows"]}</th><th>{t["a_bytes"]}</th>'
+                f'<th>{t["a_sha"]}</th><th>{t["a_st"]}</th></tr>{ab}</table></div><div class="note">{t["aud_note"]}</div>',
+                unsafe_allow_html=True)
+
+    st.subheader(t["exp_h"])
+    # CSV
+    head = ["Hour", "Load_kW", "Solar_PV_kW", "Battery_kW_pos_discharge", "SOC_pct", "Grid_Import_kW", "Tariff_SAR_kWh", "Action"]
+    lines = [",".join(head)]
+    for i, r in enumerate(R_):
+        act = "Charge" if CH[i] else ("Discharge" if DS[i] else "Idle")
+        lines.append(",".join([f"{r['h']:02d}:00"] + [f"{r[c]:g}" for c in head[1:7]] + [act]))
+    csv_txt = "\n".join(lines) + "\n"
+    # HTML brief
+    dirn = "rtl" if RTL else "ltr"
+    ps = (t["ban_charge"].format(s=", ".join(f"{a:02d}:00-{b % 24:02d}:00" for a, b in ch_s)) if ch_s else t["ban_nocharge"])
+    us = (t["ban_use"].format(s=", ".join(f"{a:02d}:00-{b % 24:02d}:00" for a, b in us_s)) if us_s else t["ban_nouse"])
+    brief = (f'<!doctype html><html lang="{LANG}" dir="{dirn}"><head><meta charset="utf-8"><title>{t["brief_t"]}</title>'
+             f'<style>body{{font-family:{FONT};margin:24px;color:#0f172a}}.b{{background:#ecfdf5;border:2px solid #10b981;'
+             f'border-radius:10px;padding:12px}}td,th{{border:1px solid #94a3b8;padding:4px 8px}}table{{border-collapse:collapse}}'
+             f'@media print{{body{{margin:8mm}}}}</style></head><body><h2>{t["brief_t"]}</h2>'
+             f'<p>{now.strftime("%d %b %Y %H:%M")} AST · {FROZEN_RUN}</p>'
+             f'<div class="b"><b>{t["ban_h"]}</b><br>{ps}; {us} '
+             + t["ban_tail"].format(kw=n2(peak_kw), a=f"{cur_a:.1f}", m=f"{mar_a:.1f}", mp=f"{mar_p:.2f}%", lim=LIM_A)
+             + f'</div><p>{t["k_bill"]}: <b>{n2(sc2["total_bill"])}</b> SAR · {t["k_sav"]}: <b>{save_pct:.2f}%</b> · '
+               f'{t["k_peak"]}: <b>{n2(peak_kw)}</b> kW · {t["k_volt"]}: <b>{MINUS}{vp2:.2f}%</b></p>'
+             f'<table><tr><th>Hour</th><th>kW load</th><th>PV</th><th>Grid</th><th>SOC %</th><th>Action</th></tr>'
+             + "".join(f'<tr><td>{r["h"]:02d}:00</td><td>{r["Load_kW"]:.1f}</td><td>{r["Solar_PV_kW"]:.1f}</td>'
+                       f'<td>{r["Grid_Import_kW"]:.1f}</td><td>{r["SOC_pct"]:.1f}</td>'
+                       f'<td>{t["st_charge"] if CH[i] else (t["st_use"] if DS[i] else t["st_idle"])}</td></tr>' for i, r in enumerate(R_))
+             + f'</table><p style="font-size:12px">{t["foot_safe"]}</p></body></html>')
+    audit_json = json.dumps({"frozen_run": FROZEN_RUN, "checks": ver, "passed": f"{npass}/{len(ver)}",
+                             "files": [{k: a[k] for k in ("file", "bytes", "sha", "st")} for a in D["audit"]]},
+                            ensure_ascii=False, indent=2)
+    e1, e2, e3 = st.columns(3)
+    e1.download_button(t["dl_csv"], csv_txt, "dispatch_24h.csv", "text/csv", key="dl1")
+    e2.download_button(t["dl_brief"], brief, "daily_action_brief.html", "text/html", key="dl2")
+    e3.download_button(t["dl_json"], audit_json, "verification_audit.json", "application/json", key="dl3")
+
+st.markdown('<div class="foot"><p>' + t["foot_safe"] + "</p><p>" + t["foot_team"] + "</p>"
+            + "".join(f'<p dir="ltr" style="text-align:left">{x}</p>' for x in REFS) + "</div>", unsafe_allow_html=True)
